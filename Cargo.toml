@@ -2,7 +2,7 @@
 name = "glide"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.71"
+rust-version = "1.78"
 description = "T9-style spelling suggestions for terminal prompts"
 readme = "README.md"
 license = "MIT"
