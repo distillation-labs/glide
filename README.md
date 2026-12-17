@@ -44,11 +44,11 @@ Glide forwards input and output through a local PTY. When you type `Space`, it c
 ### Correction behavior and limits
 
 - Glide considers only the first suggestion returned by macOS `NSSpellChecker`. It accepts that suggestion only when its deterministic Damerau–Levenshtein distance is one or two edits and its capitalization style matches; it does not rank later suggestions or check meaning. The first suggestion can still be wrong.
-- Candidates must be at least three characters and contain only ASCII letters or apostrophes. This filter reduces some risky edits; it is not a guarantee that all code-like text is skipped.
+- Candidates must be at least three characters and contain only ASCII letters or the ASCII apostrophe (`'`), with at least one ASCII letter. Tokens containing other punctuation or digits are skipped; apostrophes are allowed only as part of this ASCII-word token policy. This filter reduces some risky edits; it is not a guarantee that all code-like text is skipped.
 - The PTY wrapper tracks keystrokes, not the child application's internal state. It cannot reliably tell whether the child is in a prompt, editor, code block, or another input mode, and an eligible word in code-like input can be changed.
-- Unknown input, escape sequences, paste, and non-ASCII input invalidate live word tracking until Enter starts a new line. Those bytes are still forwarded unchanged.
+- Glide uses the terminal's configured termios erase byte for backspace tracking. Unknown input, escape sequences, paste, and non-ASCII input invalidate live word tracking until Enter starts a new line; input bytes are still forwarded unchanged.
 - Suggestions come from macOS `NSSpellChecker`. There is no backend for another operating system.
-- A normal child exit code is propagated when representable (0–255). A signal exit preserves portable-pty's fallback code; cleanup or terminal-restoration failures instead produce one `glide: ...` diagnostic and exit 1.
+- When portable-pty reports a numeric child exit code in the range 0–255, Glide propagates it. On Unix, a child terminated by a signal exits with the conventional status 128 plus the signal number. On session errors, Glide performs bounded PTY cleanup and attempts to restore the host terminal; cleanup or restoration failures produce a `glide: ...` diagnostic and exit 1.
 
 For local experiments, set `GLIDE_ALLOW_ANY` to exactly `1` to bypass the executable allowlist:
 
@@ -74,7 +74,9 @@ APPLY Explian how neural networks works
 APPLY64 RXhwbGlhbiBob3cgbmV1cmFsIG5ldHdvcmtzIHdvcmtz
 ```
 
-`MESSAGE` reports each correction; `APPLY` is a one-line escaped display form, and `APPLY64` carries the exact corrected UTF-8 text for shell integrations. No correction produces no output. Unlike live mode, this command works on complete whitespace-separated tokens. It skips tokens containing punctuation or digits, and skips a first token that exactly matches a known command name. It does not interpret sentence meaning or guarantee that a suggested word is appropriate.
+`MESSAGE` reports each correction as its original word, replacement, and zero-based start and end offsets into the original input's UTF-8 bytes. The start is inclusive and the end is exclusive; these are byte offsets, not character indices. `APPLY` is a human-readable, escaped display form and is not authoritative for reconstructing text. `APPLY64` is the standard Base64 encoding of the exact corrected UTF-8 bytes and is authoritative for shell consumers.
+
+No correction is represented by exactly empty output. Any nonempty output that does not match the complete protocol framing is an error. Shell consumers decode `APPLY64`, validate the result against the `MESSAGE` records and original buffer, and surface command or protocol errors rather than silently ignoring them. Unlike live mode, this command works on complete whitespace-separated tokens. It skips tokens containing punctuation or digits, and skips a first token that exactly matches a known command name. It does not interpret sentence meaning or guarantee that a suggested word is appropriate.
 
 ## zsh Shell-Buffer Prototype
 
@@ -84,19 +86,19 @@ The zsh integration is separate from live PTY mode. It checks zsh's editable com
 source ./share/glide.zsh
 ```
 
-Space and Enter show suggestions without applying them. Tab applies the corrected buffer when suggestions are available; otherwise it runs normal completion. Errors from `glide check` are surfaced rather than silently ignored.
+Space and Enter show suggestions without applying them. Tab applies the corrected buffer when suggestions are available; otherwise it runs normal completion. The integration validates decoded `APPLY64` against the `MESSAGE` records and original buffer, and surfaces command and protocol errors rather than silently ignoring them.
 
 ## Project Structure
 
-- `src/main.rs`, `src/cli.rs`, and `src/error.rs` — command dispatch, argument parsing, and error reporting
-- `src/interactive.rs` and `src/interactive/{input,line_tracker,session,target}.rs` — PTY launch, input parsing, target validation, and live word tracking
-- `src/spell/{backend,filters,policy,report}.rs` — native spelling, candidate filtering, correction policy, and check protocol
+- `src/main.rs`, `src/command_line.rs`, and `src/diagnostics.rs` — top-level dispatch, argument parsing, and error reporting
+- `src/live_mode.rs` and `src/live_mode/{input_parser,line_state,process_scope,program_policy,pty_session,termination_signals}.rs` — PTY launch, input parsing, process management, target validation, and live word tracking
+- `src/spell.rs` and `src/spell/{candidate_filter,correction_policy,native_backend,protocol_report}.rs` — spelling facade, native spelling, candidate filtering, correction policy, and check protocol
 - `share/glide.zsh` — zsh shell-buffer prototype
 - `assets/` — local demo and README artwork
 
 ## Build and Run
 
-Requirements: Rust and macOS. From the project root:
+Requirements: Rust 1.78 or newer and macOS. From the project root:
 
 ```bash
 cargo build --release
