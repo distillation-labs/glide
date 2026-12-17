@@ -5,48 +5,32 @@ mod spell;
 
 use cli::Command;
 use error::Error;
-use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide check --text \"Explian how neurel networks works\"\n  glide exec codex\n  glide exec claude\n  glide exec gemini\n\nOUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n";
-
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            let exit_code = exit_code_for(&error);
-            let _ = writeln!(io::stderr().lock(), "glide: {error}");
-            exit_code
-        }
+        Ok(exit_code) => exit_code,
+        Err(error) => report_error(&error),
     }
 }
 
-fn run() -> Result<(), Error> {
+fn run() -> Result<ExitCode, Error> {
     match cli::parse(std::env::args_os().skip(1))? {
-        Command::Help => write_stdout(HELP_TEXT),
-        Command::Check { text } => {
-            let report = spell::SpellEngine::new()
-                .check_text(&text)
-                .map_err(|message| Error::operation_message("spell check failed", message))?;
-            write_stdout(&report)
+        Command::Help => {
+            write_stdout(cli::HELP_TEXT)?;
+            Ok(ExitCode::SUCCESS)
         }
-        Command::Exec { program, args } => run_interactive(program, args),
+        Command::Check { text } => {
+            let report = spell::SpellEngine::new().check(&text)?;
+            write_stdout(&report.to_protocol_string())?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Exec { program, args } => {
+            let status = interactive::run(program, args)?;
+            Ok(exit_code_for_child(status))
+        }
     }
-}
-
-fn run_interactive(program: OsString, args: Vec<OsString>) -> Result<(), Error> {
-    let program = into_interactive_string(program, "program name")?;
-    let args = args
-        .into_iter()
-        .map(|arg| into_interactive_string(arg, "child argument"))
-        .collect::<Result<Vec<_>, _>>()?;
-    interactive::run(program, args)
-        .map_err(|message| Error::operation_message("interactive mode failed", message))
-}
-
-fn into_interactive_string(value: OsString, kind: &'static str) -> Result<String, Error> {
-    value.into_string().map_err(|_| Error::child_argument(kind))
 }
 
 fn write_stdout(output: &str) -> Result<(), Error> {
@@ -56,16 +40,39 @@ fn write_stdout(output: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn exit_code_for(error: &Error) -> ExitCode {
+fn exit_code_for_error(error: &Error) -> ExitCode {
     match error {
         Error::Usage(_) => ExitCode::from(2),
         _ => ExitCode::FAILURE,
     }
 }
 
+fn exit_code_for_child(status: portable_pty::ExitStatus) -> ExitCode {
+    ExitCode::from(u8::try_from(status.exit_code()).unwrap_or(1))
+}
+
+fn report_error(error: &Error) -> ExitCode {
+    let exit_code = exit_code_for_error(error);
+    let message = error
+        .to_string()
+        .chars()
+        .map(|character| {
+            if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    match writeln!(io::stderr().lock(), "glide: {message}") {
+        Ok(()) => exit_code,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::exit_code_for;
+    use super::exit_code_for_error;
     use crate::error::{Error, UsageError};
     use std::io;
     use std::process::ExitCode;
@@ -73,11 +80,11 @@ mod tests {
     #[test]
     fn maps_usage_and_runtime_errors_to_distinct_exit_codes() {
         assert_eq!(
-            exit_code_for(&Error::Usage(UsageError::MissingText)),
+            exit_code_for_error(&Error::Usage(UsageError::MissingText)),
             ExitCode::from(2)
         );
         assert_eq!(
-            exit_code_for(&Error::Io(io::Error::new(
+            exit_code_for_error(&Error::Io(io::Error::new(
                 io::ErrorKind::Other,
                 "broken output"
             ))),
