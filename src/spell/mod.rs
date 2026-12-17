@@ -13,7 +13,7 @@ use report::{apply_corrections, CheckReport, Correction};
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum SpellError {
-    Backend(String),
+    #[cfg(not(target_os = "macos"))]
     UnsupportedPlatform,
     InvalidNativeRange {
         location: usize,
@@ -28,7 +28,7 @@ pub(crate) enum SpellError {
 impl fmt::Display for SpellError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Backend(message) => write!(formatter, "spell backend failed: {message}"),
+            #[cfg(not(target_os = "macos"))]
             Self::UnsupportedPlatform => {
                 formatter.write_str("the native spellchecker is only available on macOS")
             }
@@ -42,10 +42,16 @@ impl fmt::Display for SpellError {
                 location.saturating_add(*length)
             ),
             Self::InvalidNativeResult(message) => {
-                write!(formatter, "spellchecker returned an invalid result: {message}")
+                write!(
+                    formatter,
+                    "spellchecker returned an invalid result: {message}"
+                )
             }
             Self::InvalidSuggestion(message) => {
-                write!(formatter, "spellchecker returned an invalid suggestion: {message}")
+                write!(
+                    formatter,
+                    "spellchecker returned an invalid suggestion: {message}"
+                )
             }
             Self::PolicyFailure(message) => {
                 write!(formatter, "spell correction policy failed: {message}")
@@ -55,12 +61,6 @@ impl fmt::Display for SpellError {
 }
 
 impl StdError for SpellError {}
-
-impl From<SpellError> for String {
-    fn from(error: SpellError) -> Self {
-        error.to_string()
-    }
-}
 
 impl From<SpellError> for crate::error::Error {
     fn from(error: SpellError) -> Self {
@@ -81,6 +81,7 @@ impl SpellEngine<NativeBackend> {
 }
 
 impl<B: SpellBackend> SpellEngine<B> {
+    #[cfg(test)]
     pub(crate) fn with_backend(backend: B) -> Self {
         Self { backend }
     }
@@ -116,14 +117,7 @@ impl<B: SpellBackend> SpellEngine<B> {
         })
     }
 
-    pub(crate) fn check_text(&self, text: &str) -> Result<String, SpellError> {
-        self.check(text).map(|report| report.to_protocol_string())
-    }
-
-    pub(crate) fn suggest_prompt_word(
-        &self,
-        word: &str,
-    ) -> Result<Option<String>, SpellError> {
+    pub(crate) fn suggest_prompt_word(&self, word: &str) -> Result<Option<String>, SpellError> {
         if !is_candidate(word, false) {
             return Ok(None);
         }
@@ -164,10 +158,7 @@ mod tests {
     impl SpellBackend for FakeBackend {
         fn first_suggestion(&self, word: &str) -> Result<Option<String>, SpellError> {
             self.calls.borrow_mut().push(word.to_owned());
-            self.responses
-                .borrow_mut()
-                .pop_front()
-                .unwrap_or(Ok(None))
+            self.responses.borrow_mut().pop_front().unwrap_or(Ok(None))
         }
     }
 
@@ -176,20 +167,17 @@ mod tests {
         let backend = FakeBackend::new([]);
         let engine = SpellEngine::with_backend(backend);
 
-        let report = engine.check(" \n\t./path foo/bar\n").expect("check succeeds");
+        let report = engine
+            .check(" \n\t./path foo/bar\n")
+            .expect("check succeeds");
         assert!(report.corrections.is_empty());
         assert_eq!(report.to_protocol_string(), "");
-        assert_eq!(engine.backend.calls.borrow().as_slice(), []);
+        assert!(engine.backend.calls.borrow().is_empty());
     }
 
     #[test]
     fn check_uses_only_the_last_four_eligible_words() {
-        let backend = FakeBackend::new([
-            Ok(None),
-            Ok(None),
-            Ok(None),
-            Ok(None),
-        ]);
+        let backend = FakeBackend::new([Ok(None), Ok(None), Ok(None), Ok(None)]);
         let engine = SpellEngine::with_backend(backend);
 
         let report = engine
@@ -216,33 +204,41 @@ mod tests {
 
     #[test]
     fn backend_errors_are_returned_without_becoming_corrections() {
-        let backend = FakeBackend::new([Err(SpellError::Backend(
-            "dictionary unavailable".to_owned(),
+        let backend = FakeBackend::new([Err(SpellError::InvalidNativeResult(
+            "dictionary unavailable",
         ))]);
         let engine = SpellEngine::with_backend(backend);
 
         assert_eq!(
             engine.check("teh"),
-            Err(SpellError::Backend("dictionary unavailable".to_owned()))
+            Err(SpellError::InvalidNativeResult("dictionary unavailable"))
         );
     }
 
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn native_backend_reports_unsupported_platform_for_a_valid_candidate() {
-        assert_eq!(SpellEngine::new().check("teh"), Err(SpellError::UnsupportedPlatform));
+        assert_eq!(
+            SpellEngine::new().check("teh"),
+            Err(SpellError::UnsupportedPlatform)
+        );
     }
 
     #[test]
     fn interactive_suggestion_checks_one_complete_token_with_the_same_policy() {
-        let backend = FakeBackend::new([
-            Ok(Some("the".to_owned())),
-            Ok(Some("the".to_owned())),
-        ]);
+        let backend = FakeBackend::new([Ok(Some("the".to_owned())), Ok(Some("the".to_owned()))]);
         let engine = SpellEngine::with_backend(backend);
 
-        assert_eq!(engine.suggest_prompt_word("teh").expect("valid candidate"), Some("the".into()));
-        assert_eq!(engine.suggest_prompt_word("teh word").expect("filtered token"), None);
+        assert_eq!(
+            engine.suggest_prompt_word("teh").expect("valid candidate"),
+            Some("the".into())
+        );
+        assert_eq!(
+            engine
+                .suggest_prompt_word("teh word")
+                .expect("filtered token"),
+            None
+        );
         assert_eq!(engine.backend.calls.borrow().as_slice(), ["teh"]);
     }
 
@@ -250,13 +246,12 @@ mod tests {
     fn error_conversion_keeps_spell_error_as_the_application_error_source() {
         use std::error::Error as _;
 
-        let error = crate::error::Error::from(SpellError::Backend(
-            "dictionary unavailable".to_owned(),
-        ));
+        let error =
+            crate::error::Error::from(SpellError::InvalidNativeResult("dictionary unavailable"));
 
         assert_eq!(
             error.source().map(ToString::to_string).as_deref(),
-            Some("spell backend failed: dictionary unavailable")
+            Some("spellchecker returned an invalid result: dictionary unavailable")
         );
     }
 }
