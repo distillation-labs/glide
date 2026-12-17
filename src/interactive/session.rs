@@ -3,25 +3,17 @@ use std::io::{self, Read, Write};
 use std::thread::{self, JoinHandle};
 
 use crossterm::terminal::{self, disable_raw_mode, enable_raw_mode};
-use portable_pty::{
-    native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty, PtySize, SlavePty,
-};
+use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty, PtySize};
 
 use super::input::{self, InputAction, InputEvent, InputParser, InputPoll};
 use super::line_tracker::LineTracker;
 use crate::error::Error;
 use crate::spell::SpellEngine;
 
-pub(super) fn run(
-    program: OsString,
-    args: Vec<OsString>,
-) -> Result<ExitStatus, Error> {
+pub(super) fn run(program: OsString, args: Vec<OsString>) -> Result<ExitStatus, Error> {
     let mut raw_mode = Some(RawModeGuard::acquire()?);
     let result = run_with_guard(program, args, &mut raw_mode);
-    let restore_result = raw_mode
-        .as_mut()
-        .map(RawModeGuard::restore)
-        .transpose();
+    let restore_result = raw_mode.as_mut().map(RawModeGuard::restore).transpose();
 
     match (result, restore_result) {
         (Ok(status), Ok(_)) => Ok(status),
@@ -41,22 +33,28 @@ fn run_with_guard(
 ) -> Result<ExitStatus, Error> {
     let initial_size = current_pty_size()?;
     let pty_system = native_pty_system();
-    let pair = pty_system
-        .openpty(initial_size)
-        .map_err(|error| Error::pty("failed to open interactive PTY", error))?;
+    let pair = pty_system.openpty(initial_size).map_err(|error| {
+        Error::pty(
+            "failed to open interactive PTY",
+            error.into_boxed_dyn_error(),
+        )
+    })?;
     let portable_pty::PtyPair { master, slave } = pair;
     let reader = master
         .try_clone_reader()
-        .map_err(|error| Error::pty("failed to open PTY reader", error))?;
+        .map_err(|error| Error::pty("failed to open PTY reader", error.into_boxed_dyn_error()))?;
     let writer = master
         .take_writer()
-        .map_err(|error| Error::pty("failed to open PTY writer", error))?;
+        .map_err(|error| Error::pty("failed to open PTY writer", error.into_boxed_dyn_error()))?;
 
     let mut command = CommandBuilder::new(program);
     command.args(args);
-    let child = slave
-        .spawn_command(command)
-        .map_err(|error| Error::pty("failed to spawn interactive program", error))?;
+    let child = slave.spawn_command(command).map_err(|error| {
+        Error::pty(
+            "failed to spawn interactive program",
+            error.into_boxed_dyn_error(),
+        )
+    })?;
 
     let Some(raw_mode) = raw_mode.take() else {
         let mut child = child;
@@ -163,10 +161,12 @@ impl Session {
             if let Some(status) = self
                 .child
                 .as_mut()
-                .ok_or_else(|| Error::operation_message(
-                    "interactive session failed",
-                    String::from("child process handle is unavailable"),
-                ))?
+                .ok_or_else(|| {
+                    Error::operation_message(
+                        "interactive session failed",
+                        String::from("child process handle is unavailable"),
+                    )
+                })?
                 .try_wait()
                 .map_err(|error| Error::operation("failed to poll interactive child", error))?
             {
@@ -201,12 +201,12 @@ impl Session {
         match event.action {
             InputAction::Space => {
                 if let Some((start, end, word)) = self.tracker.current_word() {
-                    let suggestion = self
-                        .spell_engine
-                        .suggest_prompt_word(&word)
-                        .map_err(|message| {
-                            Error::operation_message("prompt spelling suggestion failed", message)
-                        })?;
+                    let suggestion =
+                        self.spell_engine
+                            .suggest_prompt_word(&word)
+                            .map_err(|error| {
+                                Error::operation("prompt spelling suggestion failed", error)
+                            })?;
                     if let Some(replacement) = suggestion.filter(|value| value != &word) {
                         let mut corrected = Vec::new();
                         corrected.extend(std::iter::repeat(0x08).take(end - start));
@@ -215,10 +215,12 @@ impl Session {
                         write_and_flush(
                             self.writer
                                 .as_mut()
-                                .ok_or_else(|| Error::operation_message(
-                                    "writing to interactive child failed",
-                                    String::from("PTY writer is unavailable"),
-                                ))?
+                                .ok_or_else(|| {
+                                    Error::operation_message(
+                                        "writing to interactive child failed",
+                                        String::from("PTY writer is unavailable"),
+                                    )
+                                })?
                                 .as_mut(),
                             &mut self.tracker,
                             &corrected,
@@ -238,10 +240,12 @@ impl Session {
         write_and_flush(
             self.writer
                 .as_mut()
-                .ok_or_else(|| Error::operation_message(
-                    "writing to interactive child failed",
-                    String::from("PTY writer is unavailable"),
-                ))?
+                .ok_or_else(|| {
+                    Error::operation_message(
+                        "writing to interactive child failed",
+                        String::from("PTY writer is unavailable"),
+                    )
+                })?
                 .as_mut(),
             &mut self.tracker,
             &bytes,
@@ -254,6 +258,9 @@ impl Session {
             InputAction::Backspace => self.tracker.backspace(),
             InputAction::Left => self.tracker.move_left(),
             InputAction::Right => self.tracker.move_right(),
+            InputAction::Delete => self.tracker.delete(),
+            InputAction::Home => self.tracker.home(),
+            InputAction::End => self.tracker.end(),
             InputAction::Unknown => self.tracker.invalidate(),
         }
         Ok(())
@@ -264,21 +271,25 @@ impl Session {
         if next_size != self.terminal_size {
             self.master
                 .as_ref()
-                .ok_or_else(|| Error::operation_message(
-                    "resizing interactive PTY failed",
-                    String::from("PTY master is unavailable"),
-                ))?
+                .ok_or_else(|| {
+                    Error::operation_message(
+                        "resizing interactive PTY failed",
+                        String::from("PTY master is unavailable"),
+                    )
+                })?
                 .resize(next_size)
-                .map_err(|error| Error::pty("failed to resize interactive PTY", error))?;
+                .map_err(|error| {
+                    Error::pty(
+                        "failed to resize interactive PTY",
+                        error.into_boxed_dyn_error(),
+                    )
+                })?;
             self.terminal_size = next_size;
         }
         Ok(())
     }
 
-    fn complete(
-        &mut self,
-        result: Result<ExitStatus, Error>,
-    ) -> Result<ExitStatus, Error> {
+    fn complete(&mut self, result: Result<ExitStatus, Error>) -> Result<ExitStatus, Error> {
         let mut cleanup_errors = Vec::new();
         if result.is_err() {
             self.terminate_and_reap(&mut cleanup_errors);
@@ -316,8 +327,7 @@ impl Session {
                 false
             }
         };
-        let group_signalled =
-            signal_pty_process_group(self.master.as_ref(), cleanup_errors);
+        let group_signalled = signal_pty_process_group(self.master.as_deref(), cleanup_errors);
         if !group_signalled {
             if already_exited {
                 cleanup_errors.push(String::from(
@@ -432,9 +442,7 @@ fn write_and_flush(
     tracker: &mut LineTracker,
     bytes: &[u8],
 ) -> Result<(), Error> {
-    let result = writer
-        .write_all(bytes)
-        .and_then(|()| writer.flush());
+    let result = writer.write_all(bytes).and_then(|()| writer.flush());
     if let Err(error) = result {
         tracker.invalidate();
         return Err(Error::operation("failed to write input to PTY", error));
@@ -469,7 +477,7 @@ fn is_pty_eof(_error: &io::Error) -> bool {
 
 #[cfg(unix)]
 fn signal_pty_process_group(
-    master: Option<&Box<dyn MasterPty + Send>>,
+    master: Option<&(dyn MasterPty + Send)>,
     cleanup_errors: &mut Vec<String>,
 ) -> bool {
     use std::io;
@@ -504,7 +512,7 @@ fn signal_pty_process_group(
 
 #[cfg(not(unix))]
 fn signal_pty_process_group(
-    _master: Option<&Box<dyn MasterPty + Send>>,
+    _master: Option<&(dyn MasterPty + Send)>,
     _cleanup_errors: &mut Vec<String>,
 ) -> bool {
     false
