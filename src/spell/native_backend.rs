@@ -35,14 +35,17 @@ impl WordRange {
     }
 }
 
-fn best_expected_length(location: usize, length: usize, words: &[WordRange], joined_length: usize) -> usize {
+fn best_expected_length(
+    location: usize,
+    length: usize,
+    words: &[WordRange],
+    joined_length: usize,
+) -> usize {
     let observed_end = location.saturating_add(length);
     words
         .iter()
         .filter(|word| location <= word.end() && observed_end >= word.location)
-        .min_by_key(|word| {
-            location.abs_diff(word.location) + observed_end.abs_diff(word.end())
-        })
+        .min_by_key(|word| location.abs_diff(word.location) + observed_end.abs_diff(word.end()))
         .map_or(joined_length, |word| word.length)
 }
 
@@ -119,71 +122,58 @@ mod platform {
 
     impl SpellBackend for NativeBackend {
         fn first_suggestion(&self, word: &str) -> Result<Option<String>, SpellError> {
-            Ok(self.first_suggestions(&[word])?.into_iter().next().flatten())
+            Ok(self
+                .first_suggestions(&[word])?
+                .into_iter()
+                .next()
+                .flatten())
         }
 
         fn first_suggestions(&self, words: &[&str]) -> Result<Vec<Option<String>>, SpellError> {
-            let mut joined = String::new();
-            let mut ranges = Vec::with_capacity(words.len());
-            for word in words {
-                if !joined.is_empty() {
-                    joined.push('\n');
-                }
-                let range = WordRange {
-                    location: joined.len(),
-                    length: word.len(),
-                };
-                joined.push_str(word);
-                ranges.push(range);
-            }
-
-            let mut suggestions = vec![None; words.len()];
             if words.is_empty() {
-                return Ok(suggestions);
+                return Ok(Vec::new());
             }
 
             let resources = self.resources.get_or_init(NativeResources::new);
-            let native_words = NSString::from_str(&joined);
-            let mut starting_at = 0;
-
-            loop {
+            let mut suggestions = Vec::with_capacity(words.len());
+            for word in words {
+                // Query one word at a time: NSSpellChecker does not reliably
+                // advance past a found misspelling within a joined document,
+                // so a single-word query keeps each range unambiguous.
+                let native_word = NSString::from_str(word);
                 let misspelled = resources
                     .checker
-                    .checkSpellingOfString_startingAt(&native_words, starting_at);
-                let Some(index) = joined_word_index(
+                    .checkSpellingOfString_startingAt(&native_word, 0);
+                let ranges = [WordRange {
+                    location: 0,
+                    length: word.len(),
+                }];
+                let Some(_index) = joined_word_index(
                     misspelled.location,
                     misspelled.length,
                     &ranges,
-                    joined.len(),
+                    word.len(),
                     NSNotFound as NSUInteger,
-                )? else {
-                    break;
+                )?
+                else {
+                    suggestions.push(None);
+                    continue;
                 };
 
-                let range_end = misspelled.location.saturating_add(misspelled.length);
-                if range_end <= starting_at || suggestions[index].is_some() {
-                    return Err(SpellError::InvalidNativeRange {
-                        location: misspelled.location,
-                        length: misspelled.length,
-                        expected_length: ranges[index].length,
-                    });
-                }
-
-                suggestions[index] = Some(
+                suggestions.push(
                     resources
                         .checker
                         .correctionForWordRange_inString_language_inSpellDocumentWithTag(
                             NSRange::new(misspelled.location, misspelled.length),
-                            &native_words,
+                            &native_word,
                             &resources.language,
                             resources.document_tag,
                         )
                         .map(|correction| correction.to_string()),
                 );
-                starting_at = range_end;
             }
 
-            Ok(suggestions.into_iter().map(Option::flatten).collect())
+            Ok(suggestions)
         }
     }
 
@@ -213,7 +203,11 @@ mod platform {
 
     impl SpellBackend for NativeBackend {
         fn first_suggestion(&self, word: &str) -> Result<Option<String>, SpellError> {
-            Ok(self.first_suggestions(&[word])?.into_iter().next().flatten())
+            Ok(self
+                .first_suggestions(&[word])?
+                .into_iter()
+                .next()
+                .flatten())
         }
 
         fn first_suggestions(&self, _words: &[&str]) -> Result<Vec<Option<String>>, SpellError> {
@@ -254,8 +248,14 @@ mod tests {
             },
         ];
 
-        assert_eq!(joined_word_index(4, 5, &words, 9, isize::MAX as usize), Ok(Some(1)));
-        assert_eq!(joined_word_index(0, 3, &words, 9, isize::MAX as usize), Ok(Some(0)));
+        assert_eq!(
+            joined_word_index(4, 5, &words, 9, isize::MAX as usize),
+            Ok(Some(1))
+        );
+        assert_eq!(
+            joined_word_index(0, 3, &words, 9, isize::MAX as usize),
+            Ok(Some(0))
+        );
     }
 
     #[test]

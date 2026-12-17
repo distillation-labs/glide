@@ -162,7 +162,8 @@ impl<B: SpellBackend> SpellEngine<B> {
 
             match exact_correction(original) {
                 ExactCorrection::Accepted(suggestion) => {
-                    let suggestion = accept_suggestion(original, &suggestion)?.then_some(suggestion);
+                    let suggestion =
+                        accept_suggestion(original, &suggestion)?.then_some(suggestion);
                     self.cache_suggestion(original, suggestion.clone());
                     resolved.push((span, original.to_owned(), suggestion));
                 }
