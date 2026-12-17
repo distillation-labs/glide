@@ -61,7 +61,9 @@ pub(super) fn recent_word_spans(text: &str, max_words: usize) -> Vec<TextSpan> {
 pub(super) fn is_candidate(token: &str, is_first_token: bool) -> bool {
     token.len() >= 3
         && (!is_first_token || !SKIP_COMMANDS.contains(&token))
-        && token.chars().any(|character| character.is_ascii_alphabetic())
+        && token
+            .chars()
+            .any(|character| character.is_ascii_alphabetic())
         && token
             .chars()
             .all(|character| character.is_ascii_alphabetic() || character == '\'')
