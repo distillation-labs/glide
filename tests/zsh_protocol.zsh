@@ -136,4 +136,42 @@ reject_blank_only_output
 reject_duplicate_and_unknown_records
 reject_malformed_offsets
 
+exact_repeated_buffer_is_cached() {
+  local temp_dir="${TMPDIR:-/tmp}/glide-zsh-cache.$$"
+  local first_stub="$temp_dir/first"
+  local second_stub="$temp_dir/second"
+  local first_count="$temp_dir/first-count"
+  local second_count="$temp_dir/second-count"
+
+  mkdir -p "$temp_dir"
+  cat > "$first_stub" <<EOF
+#!/bin/sh
+printf x >> '$first_count'
+exit 0
+EOF
+  cat > "$second_stub" <<EOF
+#!/bin/sh
+printf x >> '$second_count'
+exit 0
+EOF
+  chmod +x "$first_stub" "$second_stub"
+
+  GLIDE_BIN="$first_stub"
+  _glide_run_check "same buffer" || fail "first cached check"
+  _glide_run_check "same buffer" || fail "repeated cached check"
+  assert_equal "$(wc -c < "$first_count" | tr -d ' ')" "1" \
+    "repeated buffer invoked Glide more than once"
+
+  _glide_run_check "changed buffer" || fail "changed buffer check"
+  assert_equal "$(wc -c < "$first_count" | tr -d ' ')" "2" \
+    "changed buffer reused the prior result"
+
+  GLIDE_BIN="$second_stub"
+  _glide_run_check "changed buffer" || fail "changed binary check"
+  assert_equal "$(wc -c < "$second_count" | tr -d ' ')" "1" \
+    "changed binary reused the prior result"
+  rm -rf "$temp_dir"
+}
+
+exact_repeated_buffer_is_cached
 print -- "zsh protocol tests passed"
