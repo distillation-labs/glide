@@ -3,6 +3,7 @@
 //! Report spans are UTF-8 byte ranges. Before mutation or serialization, corrections
 //! must identify ordered, non-overlapping source text with exact original contents.
 
+use std::fmt::Write as _;
 use std::ops::Range;
 
 use base64::engine::general_purpose::STANDARD;
@@ -28,6 +29,7 @@ pub(crate) struct Correction {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CheckReport {
     pub(crate) corrections: Vec<Correction>,
+    /// Corrected protocol text, or an empty sentinel when no corrections were made.
     pub(crate) corrected_text: String,
 }
 
@@ -37,22 +39,23 @@ impl CheckReport {
         if self.corrections.is_empty() {
             return String::new();
         }
-
         let mut output = String::new();
         for correction in &self.corrections {
-            output.push_str(&format!(
-                "MESSAGE {} {} {} {}\n",
+            writeln!(
+                output,
+                "MESSAGE {} {} {} {}",
                 correction.original,
                 correction.replacement,
                 correction.span.range.start,
                 correction.span.range.end
-            ));
+            )
+            .expect("writing to a String cannot fail");
         }
         output.push_str("APPLY ");
-        output.push_str(&escape_apply(&self.corrected_text));
+        push_escape_apply(&mut output, &self.corrected_text);
         output.push('\n');
         output.push_str("APPLY64 ");
-        output.push_str(&STANDARD.encode(self.corrected_text.as_bytes()));
+        STANDARD.encode_string(self.corrected_text.as_bytes(), &mut output);
         output.push('\n');
         output
     }
@@ -63,6 +66,10 @@ pub(super) fn apply_corrections(
     text: &str,
     corrections: &[Correction],
 ) -> Result<String, SpellError> {
+    if corrections.is_empty() {
+        return Ok(String::new());
+    }
+
     let mut previous_end = 0usize;
     for correction in corrections {
         let range = &correction.span.range;
@@ -89,23 +96,22 @@ pub(super) fn apply_corrections(
     Ok(corrected)
 }
 
-fn escape_apply(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
+fn push_escape_apply(output: &mut String, text: &str) {
     for character in text.chars() {
         match character {
-            '\\' => escaped.push_str("\\\\"),
-            '\n' => escaped.push_str("\\n"),
-            '\r' => escaped.push_str("\\r"),
-            '\t' => escaped.push_str("\\t"),
-            '\u{2028}' => escaped.push_str("\\u{2028}"),
-            '\u{2029}' => escaped.push_str("\\u{2029}"),
+            '\\' => output.push_str("\\\\"),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            '\u{2028}' => output.push_str("\\u{2028}"),
+            '\u{2029}' => output.push_str("\\u{2029}"),
             character if character.is_control() => {
-                escaped.push_str(&format!("\\u{{{:x}}}", character as u32));
+                write!(output, "\\u{{{:x}}}", character as u32)
+                    .expect("writing to a String cannot fail");
             }
-            character => escaped.push(character),
+            character => output.push(character),
         }
     }
-    escaped
 }
 
 #[cfg(test)]
@@ -197,6 +203,11 @@ mod tests {
             output.lines().take(2).collect::<Vec<_>>(),
             ["MESSAGE teh the 0 3", "MESSAGE next nest 9 13"]
         );
+    }
+
+    #[test]
+    fn unchanged_text_does_not_require_a_correction_buffer() {
+        assert_eq!(apply_corrections("unchanged", &[]), Ok(String::new()));
     }
 
     #[test]
