@@ -389,6 +389,7 @@ impl Session {
             InputAction::Delete => self.tracker.delete(),
             InputAction::Home => self.tracker.home(),
             InputAction::End => self.tracker.end(),
+            InputAction::Ignore => {}
             InputAction::Unknown => self.tracker.invalidate(),
         }
         Ok(())

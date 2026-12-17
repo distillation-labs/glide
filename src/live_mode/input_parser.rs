@@ -28,6 +28,9 @@ pub(super) enum InputAction {
     Delete,
     Home,
     End,
+    /// A terminal-generated response (for example a device-attributes reply).
+    /// These bytes are not user edits, so tracked line state is preserved.
+    Ignore,
     Unknown,
 }
 
@@ -147,6 +150,7 @@ impl InputParser {
                         b"\x1b[3~" => InputAction::Delete,
                         b"\x1b[H" => InputAction::Home,
                         b"\x1b[F" => InputAction::End,
+                        seq if is_terminal_response(seq) => InputAction::Ignore,
                         _ => InputAction::Unknown,
                     };
                     vec![event(bytes, action)]
@@ -321,6 +325,36 @@ fn is_csi_final(byte: u8) -> bool {
     (0x40..=0x7e).contains(&byte)
 }
 
+/// Reports whether a complete CSI sequence is a terminal-generated response
+/// rather than user input: kitty keyboard flags (`ESC[?<flags>u`), device
+/// attributes (`ESC[?<... >c`), cursor position reports (`ESC[<row>;<col>R`),
+/// and focus events (`ESC[I` / `ESC[O`). Plain key encodings that share a
+/// final byte, such as kitty key events without the `?` marker, stay unknown.
+fn is_terminal_response(bytes: &[u8]) -> bool {
+    let Some(params) = bytes
+        .strip_prefix(b"\x1b[")
+        .and_then(|rest| rest.split_last())
+    else {
+        return false;
+    };
+    let (last, params) = params;
+    let digits_and_semicolons = |slice: &[u8]| {
+        !slice.is_empty()
+            && slice
+                .iter()
+                .all(|byte| byte.is_ascii_digit() || *byte == b';')
+    };
+    match *last {
+        b'u' => params.first() == Some(&b'?') && digits_and_semicolons(&params[1..]),
+        b'c' => {
+            matches!(params.first(), Some(b'?') | Some(b'>')) && digits_and_semicolons(&params[1..])
+        }
+        b'R' => params.split(|byte| *byte == b';').count() == 2 && digits_and_semicolons(params),
+        b'I' | b'O' => params.is_empty(),
+        _ => false,
+    }
+}
+
 fn event(bytes: Vec<u8>, action: InputAction) -> InputEvent {
     InputEvent { bytes, action }
 }
@@ -446,6 +480,28 @@ mod tests {
                 InputAction::Unknown
             ]
         );
+    }
+
+    #[test]
+    fn terminal_responses_are_ignored_and_still_forwarded_once() {
+        let bytes = b"\x1b[?0u\x1b[?62;4c\x1b[>4;1;2c\x1b[10;5R\x1b[I\x1b[Ok";
+        let (forwarded, actions) = parse(bytes);
+        assert_eq!(forwarded, bytes);
+        assert_eq!(
+            actions,
+            vec![
+                InputAction::Ignore,
+                InputAction::Ignore,
+                InputAction::Ignore,
+                InputAction::Ignore,
+                InputAction::Ignore,
+                InputAction::Ignore,
+                InputAction::Insert('k'),
+            ]
+        );
+
+        let (_, actions) = parse(b"\x1b[116;5u\x1b[1;2R");
+        assert_eq!(actions, vec![InputAction::Unknown, InputAction::Ignore]);
     }
 
     #[test]
