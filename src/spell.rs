@@ -99,6 +99,15 @@ impl<B: SpellBackend> SpellEngine<B> {
         Self::from_backend(backend)
     }
 
+    fn cache_suggestion(&self, word: &str, suggestion: Option<String>) {
+        const MAX_CACHE_ENTRIES: usize = 64;
+        let mut cache = self.suggestion_cache.borrow_mut();
+        if cache.len() >= MAX_CACHE_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(word.to_owned(), suggestion);
+    }
+
     /// Returns the cached or newly accepted suggestion for one eligible word.
     fn accepted_suggestion(&self, word: &str) -> Result<Option<String>, SpellError> {
         if !is_candidate(word, false) {
@@ -124,19 +133,16 @@ impl<B: SpellBackend> SpellEngine<B> {
             }
         };
 
-        const MAX_CACHE_ENTRIES: usize = 64;
-        let mut cache = self.suggestion_cache.borrow_mut();
-        if cache.len() >= MAX_CACHE_ENTRIES {
-            cache.clear();
-        }
-        cache.insert(word.to_owned(), suggestion.clone());
+        self.cache_suggestion(word, suggestion.clone());
         Ok(suggestion)
     }
 
     /// Checks the most recent eligible words and returns safe, applicable corrections.
     pub(crate) fn check(&self, text: &str) -> Result<CheckReport, SpellError> {
         let spans = recent_word_spans(text, RECENT_WORD_LIMIT);
-        let mut corrections = Vec::new();
+        let mut resolved = Vec::with_capacity(spans.len());
+        let mut pending_words = Vec::new();
+        let mut pending_indices = Vec::new();
 
         for span in spans {
             let Some(original) = text.get(span.range.clone()) else {
@@ -145,17 +151,70 @@ impl<B: SpellBackend> SpellEngine<B> {
                 ));
             };
 
-            let Some(suggestion) = self.accepted_suggestion(original)? else {
+            if !is_candidate(original, false) {
                 continue;
-            };
+            }
 
-            corrections.push(Correction {
-                original: original.to_owned(),
-                replacement: suggestion,
-                span,
-            });
+            if let Some(suggestion) = self.suggestion_cache.borrow().get(original) {
+                resolved.push((span, original.to_owned(), suggestion.clone()));
+                continue;
+            }
+
+            match exact_correction(original) {
+                ExactCorrection::Accepted(suggestion) => {
+                    let suggestion = accept_suggestion(original, &suggestion)?.then_some(suggestion);
+                    self.cache_suggestion(original, suggestion.clone());
+                    resolved.push((span, original.to_owned(), suggestion));
+                }
+                ExactCorrection::RejectedCapitalization => {
+                    self.cache_suggestion(original, None);
+                    resolved.push((span, original.to_owned(), None));
+                }
+                ExactCorrection::NotFound if !allows_native_lookup(original) => {
+                    self.cache_suggestion(original, None);
+                    resolved.push((span, original.to_owned(), None));
+                }
+                ExactCorrection::NotFound => {
+                    pending_words.push(original);
+                    pending_indices.push(resolved.len());
+                    resolved.push((span, original.to_owned(), None));
+                }
+            }
         }
 
+        if !pending_words.is_empty() {
+            let suggestions = self.backend.first_suggestions(&pending_words)?;
+            if suggestions.len() != pending_words.len() {
+                return Err(SpellError::PolicyFailure(
+                    "spell backend returned the wrong number of batch results",
+                ));
+            }
+
+            for ((word, index), suggestion) in pending_words
+                .into_iter()
+                .zip(pending_indices)
+                .zip(suggestions)
+            {
+                let suggestion = if let Some(suggestion) = suggestion {
+                    accept_suggestion(word, &suggestion)?.then_some(suggestion)
+                } else {
+                    None
+                };
+                self.cache_suggestion(word, suggestion.clone());
+                resolved[index].2 = suggestion;
+            }
+        }
+
+        let corrections = resolved
+            .into_iter()
+            .filter_map(|(span, original, suggestion)| {
+                suggestion.map(|replacement| Correction {
+                    original,
+                    replacement,
+                    span,
+                })
+            })
+            .collect::<Vec<_>>();
         let corrected_text = apply_corrections(text, &corrections)?;
         Ok(CheckReport {
             corrections,

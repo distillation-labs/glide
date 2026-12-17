@@ -5,34 +5,73 @@
 
 use super::SpellError;
 
-/// Abstraction used to query one word without exposing platform-specific result types.
+/// Abstraction used to query one or more words without exposing platform result types.
 pub(crate) trait SpellBackend {
     /// Returns the backend's native correction, or `None` when the word has no result.
     fn first_suggestion(&self, word: &str) -> Result<Option<String>, SpellError>;
+
+    /// Returns one result per word, in input order.
+    fn first_suggestions(&self, words: &[&str]) -> Result<Vec<Option<String>>, SpellError> {
+        words
+            .iter()
+            .map(|word| self.first_suggestion(word))
+            .collect()
+    }
 }
 
 fn is_not_found(location: usize, not_found: usize) -> bool {
     location == not_found
 }
 
-/// Validates that a native result covers exactly the word or reports no match.
-fn validate_native_range(
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct WordRange {
     location: usize,
     length: usize,
-    expected_length: usize,
+}
+
+impl WordRange {
+    fn end(&self) -> usize {
+        self.location.saturating_add(self.length)
+    }
+}
+
+fn best_expected_length(location: usize, length: usize, words: &[WordRange], joined_length: usize) -> usize {
+    let observed_end = location.saturating_add(length);
+    words
+        .iter()
+        .filter(|word| location <= word.end() && observed_end >= word.location)
+        .min_by_key(|word| {
+            location.abs_diff(word.location) + observed_end.abs_diff(word.end())
+        })
+        .map_or(joined_length, |word| word.length)
+}
+
+/// Maps a native range to exactly one complete joined word.
+fn joined_word_index(
+    location: usize,
+    length: usize,
+    words: &[WordRange],
+    joined_length: usize,
     not_found: usize,
-) -> Result<bool, SpellError> {
+) -> Result<Option<usize>, SpellError> {
     if is_not_found(location, not_found) {
-        return Ok(false);
+        return Ok(None);
     }
-    if location != 0 || length != expected_length {
-        return Err(SpellError::InvalidNativeRange {
-            location,
-            length,
-            expected_length,
-        });
+
+    if length != 0 {
+        if let Some(index) = words
+            .iter()
+            .position(|word| word.location == location && word.length == length)
+        {
+            return Ok(Some(index));
+        }
     }
-    Ok(true)
+
+    Err(SpellError::InvalidNativeRange {
+        location,
+        length,
+        expected_length: best_expected_length(location, length, words, joined_length),
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -43,7 +82,7 @@ mod platform {
     use objc2_app_kit::NSSpellChecker;
     use objc2_foundation::{NSInteger, NSRange, NSString, NSUInteger};
 
-    use super::{validate_native_range, SpellBackend, SpellError};
+    use super::{joined_word_index, SpellBackend, SpellError, WordRange};
 
     #[allow(non_upper_case_globals)]
     const NSNotFound: NSInteger = NSInteger::MAX;
@@ -51,6 +90,7 @@ mod platform {
     struct NativeResources {
         checker: Retained<NSSpellChecker>,
         document_tag: NSInteger,
+        language: Retained<NSString>,
     }
 
     impl NativeResources {
@@ -58,6 +98,7 @@ mod platform {
             Self {
                 checker: NSSpellChecker::sharedSpellChecker(),
                 document_tag: NSSpellChecker::uniqueSpellDocumentTag(),
+                language: NSString::from_str(""),
             }
         }
     }
@@ -78,31 +119,71 @@ mod platform {
 
     impl SpellBackend for NativeBackend {
         fn first_suggestion(&self, word: &str) -> Result<Option<String>, SpellError> {
-            let resources = self.resources.get_or_init(NativeResources::new);
-            let native_word = NSString::from_str(word);
-            let misspelled = resources
-                .checker
-                .checkSpellingOfString_startingAt(&native_word, 0);
+            Ok(self.first_suggestions(&[word])?.into_iter().next().flatten())
+        }
 
-            if !validate_native_range(
-                misspelled.location,
-                misspelled.length,
-                word.len(),
-                NSNotFound as NSUInteger,
-            )? {
-                return Ok(None);
+        fn first_suggestions(&self, words: &[&str]) -> Result<Vec<Option<String>>, SpellError> {
+            let mut joined = String::new();
+            let mut ranges = Vec::with_capacity(words.len());
+            for word in words {
+                if !joined.is_empty() {
+                    joined.push('\n');
+                }
+                let range = WordRange {
+                    location: joined.len(),
+                    length: word.len(),
+                };
+                joined.push_str(word);
+                ranges.push(range);
             }
 
-            let language = NSString::from_str("");
-            let correction = resources
-                .checker
-                .correctionForWordRange_inString_language_inSpellDocumentWithTag(
-                    NSRange::new(misspelled.location, misspelled.length),
-                    &native_word,
-                    &language,
-                    resources.document_tag,
+            let mut suggestions = vec![None; words.len()];
+            if words.is_empty() {
+                return Ok(suggestions);
+            }
+
+            let resources = self.resources.get_or_init(NativeResources::new);
+            let native_words = NSString::from_str(&joined);
+            let mut starting_at = 0;
+
+            loop {
+                let misspelled = resources
+                    .checker
+                    .checkSpellingOfString_startingAt(&native_words, starting_at);
+                let Some(index) = joined_word_index(
+                    misspelled.location,
+                    misspelled.length,
+                    &ranges,
+                    joined.len(),
+                    NSNotFound as NSUInteger,
+                )? else {
+                    break;
+                };
+
+                let range_end = misspelled.location.saturating_add(misspelled.length);
+                if range_end <= starting_at || suggestions[index].is_some() {
+                    return Err(SpellError::InvalidNativeRange {
+                        location: misspelled.location,
+                        length: misspelled.length,
+                        expected_length: ranges[index].length,
+                    });
+                }
+
+                suggestions[index] = Some(
+                    resources
+                        .checker
+                        .correctionForWordRange_inString_language_inSpellDocumentWithTag(
+                            NSRange::new(misspelled.location, misspelled.length),
+                            &native_words,
+                            &resources.language,
+                            resources.document_tag,
+                        )
+                        .map(|correction| correction.to_string()),
                 );
-            Ok(correction.map(|correction| correction.to_string()))
+                starting_at = range_end;
+            }
+
+            Ok(suggestions.into_iter().map(Option::flatten).collect())
         }
     }
 
@@ -131,7 +212,11 @@ mod platform {
     }
 
     impl SpellBackend for NativeBackend {
-        fn first_suggestion(&self, _word: &str) -> Result<Option<String>, SpellError> {
+        fn first_suggestion(&self, word: &str) -> Result<Option<String>, SpellError> {
+            Ok(self.first_suggestions(&[word])?.into_iter().next().flatten())
+        }
+
+        fn first_suggestions(&self, _words: &[&str]) -> Result<Vec<Option<String>>, SpellError> {
             Err(SpellError::UnsupportedPlatform)
         }
     }
@@ -142,7 +227,7 @@ pub(crate) use platform::NativeBackend;
 
 #[cfg(test)]
 mod tests {
-    use super::{is_not_found, validate_native_range};
+    use super::{is_not_found, joined_word_index, WordRange};
     use crate::spell::SpellError;
 
     #[test]
@@ -157,25 +242,49 @@ mod tests {
     }
 
     #[test]
-    fn validates_a_full_native_word_range_without_nsrange_end_overflow() {
+    fn maps_complete_native_ranges_back_to_joined_word_order() {
+        let words = [
+            WordRange {
+                location: 0,
+                length: 3,
+            },
+            WordRange {
+                location: 4,
+                length: 5,
+            },
+        ];
+
+        assert_eq!(joined_word_index(4, 5, &words, 9, isize::MAX as usize), Ok(Some(1)));
+        assert_eq!(joined_word_index(0, 3, &words, 9, isize::MAX as usize), Ok(Some(0)));
+    }
+
+    #[test]
+    fn rejects_partial_and_stalled_native_ranges() {
+        let words = [
+            WordRange {
+                location: 0,
+                length: 3,
+            },
+            WordRange {
+                location: 4,
+                length: 5,
+            },
+        ];
+
         assert_eq!(
-            validate_native_range(0, 3, 3, isize::MAX as usize),
-            Ok(true)
-        );
-        assert_eq!(
-            validate_native_range(1, 3, 3, isize::MAX as usize),
+            joined_word_index(1, 2, &words, 9, isize::MAX as usize),
             Err(SpellError::InvalidNativeRange {
                 location: 1,
-                length: 3,
+                length: 2,
                 expected_length: 3,
             })
         );
         assert_eq!(
-            validate_native_range(usize::MAX, 1, 3, isize::MAX as usize),
+            joined_word_index(4, 0, &words, 9, isize::MAX as usize),
             Err(SpellError::InvalidNativeRange {
-                location: usize::MAX,
-                length: 1,
-                expected_length: 3,
+                location: 4,
+                length: 0,
+                expected_length: 5,
             })
         );
     }
