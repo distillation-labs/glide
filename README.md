@@ -13,10 +13,12 @@ does not send your text to any server.
 Glide works only on macOS, because it uses the spell checker built into
 macOS.
 
-Install it with Homebrew:
+Install it with Homebrew. The Glide repo itself serves as the tap, so
+there is no extra repo to maintain:
 
 ```bash
-brew install distillation-labs/tools/glide
+brew tap distillation-labs/tools https://github.com/distillation-labs/glide.git
+brew install glide
 ```
 
 Update it later with this command:
@@ -137,8 +139,8 @@ for the terminal session, and `src/spell/` for spelling and output.
 1. Bump `version` in `Cargo.toml`, then run `cargo update -w`.
 2. Commit, then push a `vX.Y.Z` tag. Automation tests the code, builds
    the app for Intel and Apple silicon Macs, and publishes the release.
-3. Update `url` and `sha256` in the Homebrew formula, then push the tap.
-   Users then update with `brew upgrade glide`.
+3. Update `tag:` in `Formula/glide.rb` to the new version, then push
+   `main`. Users then update with `brew upgrade glide`.
 
 ## License
 
