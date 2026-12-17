@@ -18,6 +18,9 @@ pub(super) enum InputAction {
     CtrlC,
     Left,
     Right,
+    Delete,
+    Home,
+    End,
     Unknown,
 }
 
@@ -131,6 +134,9 @@ impl InputParser {
                     let action = match bytes.as_slice() {
                         b"\x1b[D" => InputAction::Left,
                         b"\x1b[C" => InputAction::Right,
+                        b"\x1b[3~" => InputAction::Delete,
+                        b"\x1b[H" => InputAction::Home,
+                        b"\x1b[F" => InputAction::End,
                         _ => InputAction::Unknown,
                     };
                     vec![event(bytes, action)]
@@ -165,7 +171,12 @@ impl InputParser {
                 bytes.push(byte);
                 if is_csi_final(byte) {
                     self.state = ParserState::Ground;
-                    vec![event(bytes, InputAction::Unknown)]
+                    let action = match bytes.as_slice() {
+                        b"\x1bOH" => InputAction::Home,
+                        b"\x1bOF" => InputAction::End,
+                        _ => InputAction::Unknown,
+                    };
+                    vec![event(bytes, action)]
                 } else if bytes.len() >= ESCAPE_LIMIT {
                     overflowed = true;
                     self.state = ParserState::Ss3 {
@@ -179,7 +190,9 @@ impl InputParser {
                 }
             }
             ParserState::ControlString { kind, escaped } => {
-                self.state = if (escaped && byte == b'\\') || (matches!(kind, ControlStringKind::Osc) && byte == 0x07) {
+                self.state = if (escaped && byte == b'\\')
+                    || (matches!(kind, ControlStringKind::Osc) && byte == 0x07)
+                {
                     ParserState::Ground
                 } else {
                     ParserState::ControlString {
@@ -304,7 +317,10 @@ pub(super) fn poll_input() -> Result<InputPoll, Error> {
         if descriptor.revents & libc::POLLNVAL != 0 {
             return Err(Error::operation(
                 "polling host input failed",
-                io::Error::new(io::ErrorKind::InvalidInput, "stdin file descriptor is invalid"),
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "stdin file descriptor is invalid",
+                ),
             ));
         }
         if descriptor.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) == 0 {
@@ -314,11 +330,7 @@ pub(super) fn poll_input() -> Result<InputPoll, Error> {
         let mut bytes = [0u8; 256];
         let read_count = unsafe {
             // SAFETY: bytes is a writable 256-byte buffer and STDIN_FILENO is the polled descriptor.
-            libc::read(
-                libc::STDIN_FILENO,
-                bytes.as_mut_ptr().cast(),
-                bytes.len(),
-            )
+            libc::read(libc::STDIN_FILENO, bytes.as_mut_ptr().cast(), bytes.len())
         };
         if read_count == 0 {
             return Ok(InputPoll::Closed);
@@ -332,9 +344,7 @@ pub(super) fn poll_input() -> Result<InputPoll, Error> {
             }
             return Err(Error::operation("reading host input failed", error));
         }
-        return Ok(InputPoll::Bytes(
-            bytes[..read_count as usize].to_vec(),
-        ));
+        return Ok(InputPoll::Bytes(bytes[..read_count as usize].to_vec()));
     }
 }
 
@@ -382,13 +392,22 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_only_exact_left_and_right_csi_sequences() {
-        let bytes = b"\x1b[D\x1b[C\x1b[1;5D";
+    fn recognizes_only_exact_cursor_and_editing_sequences() {
+        let bytes = b"\x1b[D\x1b[C\x1b[3~\x1b[H\x1b[F\x1bOH\x1bOF\x1b[1;5D";
         let (forwarded, actions) = parse(bytes);
         assert_eq!(forwarded, bytes);
         assert_eq!(
             actions,
-            vec![InputAction::Left, InputAction::Right, InputAction::Unknown]
+            vec![
+                InputAction::Left,
+                InputAction::Right,
+                InputAction::Delete,
+                InputAction::Home,
+                InputAction::End,
+                InputAction::Home,
+                InputAction::End,
+                InputAction::Unknown
+            ]
         );
     }
 
@@ -397,7 +416,9 @@ mod tests {
         let bytes = b"\x1bOA\x1b]title\x07\x1bPdata\x1b\\\x1b_payload\x1b\\\x1b^data\x1b\\\x1b[200~paste\x1b[201~z";
         let (forwarded, actions) = parse(bytes);
         assert_eq!(forwarded, bytes);
-        assert!(actions.iter().all(|action| *action == InputAction::Unknown));
+        assert!(actions[..actions.len() - 1]
+            .iter()
+            .all(|action| *action == InputAction::Unknown));
         assert_eq!(actions.last(), Some(&InputAction::Insert('z')));
     }
 
