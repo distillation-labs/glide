@@ -3,7 +3,7 @@ class Glide < Formula
   homepage "https://github.com/distillation-labs/glide"
   # Tag-only git URL: this formula lives in the same repo it installs, so it
   # cannot embed the commit revision or checksum of its own tarball.
-  url "https://github.com/distillation-labs/glide.git", tag: "v0.1.2"
+  url "https://github.com/distillation-labs/glide.git", tag: "v0.1.3"
   license "MIT"
 
   depends_on macos: :monterey
