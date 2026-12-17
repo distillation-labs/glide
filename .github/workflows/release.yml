@@ -28,8 +28,8 @@ jobs:
           lipo -create target/aarch64-apple-darwin/release/glide target/x86_64-apple-darwin/release/glide -output dist/glide
           chmod +x dist/glide
           tar -czf "dist/glide-${GITHUB_REF_NAME}-macos.tar.gz" -C dist glide
-      - name: Source tarball without demo assets
-        run: git archive --format=tar.gz --prefix="glide-${GITHUB_REF_NAME#v}/" -o "dist/glide-${GITHUB_REF_NAME#v}-source.tar.gz" HEAD -- . ':!assets'
+      - name: Source tarball
+        run: git archive --format=tar.gz --prefix="glide-${GITHUB_REF_NAME#v}/" -o "dist/glide-${GITHUB_REF_NAME#v}-source.tar.gz" HEAD
       - run: cd dist && shasum -a 256 glide-*.tar.gz > checksums.txt
       - uses: softprops/action-gh-release@v2
         with:
