@@ -4,6 +4,66 @@ use super::SpellError;
 
 /// Maximum accepted word length in bytes, enforced before native or distance processing.
 pub(super) const MAX_WORD_BYTES: usize = 64;
+/// Result of the bounded exact lookup performed before consulting the native backend.
+pub(super) enum ExactCorrection {
+    NotFound,
+    RejectedCapitalization,
+    Accepted(String),
+}
+
+/// Looks up unambiguous coding-prompt typos and preserves supported capitalization.
+pub(super) fn exact_correction(word: &str) -> ExactCorrection {
+    let style = capitalization_style(word);
+    let lowercase;
+    let lookup = if style == CapitalizationStyle::Lower {
+        word
+    } else {
+        lowercase = word.to_ascii_lowercase();
+        &lowercase
+    };
+
+    let correction = match lookup {
+        "authntication" => "authentication",
+        "componant" => "component",
+        "configuraton" => "configuration",
+        "definatly" => "definitely",
+        "deply" => "deploy",
+        "dependecy" => "dependency",
+        "environemnt" => "environment",
+        "errror" => "error",
+        "explian" => "explain",
+        "explainn" => "explain",
+        "functon" => "function",
+        "handeling" => "handling",
+        "improvment" => "improvement",
+        "langauge" => "language",
+        "neurel" => "neural",
+        "occured" => "occurred",
+        "paramter" => "parameter",
+        "pleaes" => "please",
+        "recieve" => "receive",
+        "refractor" => "refactor",
+        "repositry" => "repository",
+        "serialise" => "serialize",
+        "servcie" => "service",
+        "teh" => "the",
+        _ => return ExactCorrection::NotFound,
+    };
+
+    match style {
+        CapitalizationStyle::Lower => ExactCorrection::Accepted(correction.to_owned()),
+        CapitalizationStyle::Upper => ExactCorrection::Accepted(correction.to_ascii_uppercase()),
+        CapitalizationStyle::Title => {
+            let mut correction = correction.to_owned();
+            correction
+                .get_mut(..1)
+                .expect("exact corrections are nonempty")
+                .make_ascii_uppercase();
+            ExactCorrection::Accepted(correction)
+        }
+        CapitalizationStyle::Mixed => ExactCorrection::RejectedCapitalization,
+    }
+}
 
 /// Accepts only close, same-capitalization ASCII suggestions suitable for autocorrection.
 pub(super) fn accept_suggestion(original: &str, suggestion: &str) -> Result<bool, SpellError> {
@@ -137,8 +197,65 @@ fn damerau_levenshtein(left: &str, right: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{accept_suggestion, damerau_levenshtein, MAX_WORD_BYTES};
+    use super::{
+        accept_suggestion, damerau_levenshtein, exact_correction, ExactCorrection, MAX_WORD_BYTES,
+    };
     use crate::spell::SpellError;
+
+    #[test]
+    fn exact_corrections_preserve_supported_capitalization() {
+        for (original, expected) in [
+            ("refractor", "refactor"),
+            ("REFRACTOR", "REFACTOR"),
+            ("Refractor", "Refactor"),
+        ] {
+            assert!(matches!(
+                exact_correction(original),
+                ExactCorrection::Accepted(correction) if correction == expected
+            ));
+        }
+    }
+
+    #[test]
+    fn exact_corrections_reject_mixed_capitalization_and_leave_unknown_words_alone() {
+        assert!(matches!(
+            exact_correction("ReFractor"),
+            ExactCorrection::RejectedCapitalization
+        ));
+        assert!(matches!(
+            exact_correction("ordinary"),
+            ExactCorrection::NotFound
+        ));
+    }
+
+    #[test]
+    fn required_exact_corrections_pass_the_existing_policy() {
+        for (original, expected) in [
+            ("explian", "explain"),
+            ("neurel", "neural"),
+            ("pleaes", "please"),
+            ("refractor", "refactor"),
+            ("functon", "function"),
+            ("teh", "the"),
+            ("authntication", "authentication"),
+            ("recieve", "receive"),
+            ("serialise", "serialize"),
+            ("explainn", "explain"),
+            ("componant", "component"),
+            ("deply", "deploy"),
+            ("servcie", "service"),
+            ("definatly", "definitely"),
+            ("errror", "error"),
+            ("handeling", "handling"),
+            ("improvment", "improvement"),
+        ] {
+            let ExactCorrection::Accepted(correction) = exact_correction(original) else {
+                panic!("missing exact correction for {original:?}");
+            };
+            assert_eq!(correction, expected);
+            assert!(accept_suggestion(original, &correction).expect("valid suggestion"));
+        }
+    }
 
     #[test]
     fn accepts_one_or_two_damerau_edits_including_transposition() {

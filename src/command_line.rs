@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use crate::diagnostics::{Error, UsageError};
 
 /// Human-readable command-line and output-protocol reference.
-pub(crate) const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide exec <codex|claude|gemini> [args...]\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n";
+pub(crate) const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide exec <program> [args...]\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n";
 
 /// A validated top-level Glide command.
 #[derive(Debug, Eq, PartialEq)]
@@ -113,6 +113,19 @@ mod tests {
                 args: args(&["--model", "fast"])
             }
         );
+    }
+
+    #[test]
+    fn parses_terminal_coding_harness_programs() {
+        for program in ["opencode", "claude", "gemini", "codex", "grok", "pi"] {
+            assert_eq!(
+                parse(args(&["exec", program])).unwrap(),
+                Command::Exec {
+                    program: OsString::from(program),
+                    args: Vec::new(),
+                }
+            );
+        }
     }
 
     #[test]

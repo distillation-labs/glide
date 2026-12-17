@@ -14,9 +14,11 @@ use std::error::Error as StdError;
 use std::fmt;
 
 use candidate_filter::{is_candidate, recent_word_spans};
-use correction_policy::accept_suggestion;
+use correction_policy::{accept_suggestion, exact_correction, ExactCorrection};
 use native_backend::{NativeBackend, SpellBackend};
 use protocol_report::{apply_corrections, CheckReport, Correction};
+
+const RECENT_WORD_LIMIT: usize = 16;
 
 /// Errors caused by native spell-check output, correction policy, or report construction.
 #[derive(Debug, Eq, PartialEq)]
@@ -105,14 +107,18 @@ impl<B: SpellBackend> SpellEngine<B> {
             return Ok(suggestion.clone());
         }
 
-        let suggestion = if let Some(suggestion) = self.backend.first_suggestion(word)? {
-            if accept_suggestion(word, &suggestion)? {
-                Some(suggestion)
-            } else {
-                None
+        let suggestion = match exact_correction(word) {
+            ExactCorrection::Accepted(suggestion) => {
+                accept_suggestion(word, &suggestion)?.then_some(suggestion)
             }
-        } else {
-            None
+            ExactCorrection::RejectedCapitalization => None,
+            ExactCorrection::NotFound => {
+                if let Some(suggestion) = self.backend.first_suggestion(word)? {
+                    accept_suggestion(word, &suggestion)?.then_some(suggestion)
+                } else {
+                    None
+                }
+            }
         };
 
         const MAX_CACHE_ENTRIES: usize = 64;
@@ -126,7 +132,7 @@ impl<B: SpellBackend> SpellEngine<B> {
 
     /// Checks the most recent eligible words and returns safe, applicable corrections.
     pub(crate) fn check(&self, text: &str) -> Result<CheckReport, SpellError> {
-        let spans = recent_word_spans(text, 4);
+        let spans = recent_word_spans(text, RECENT_WORD_LIMIT);
         let mut corrections = Vec::new();
 
         for span in spans {
@@ -229,26 +235,43 @@ mod tests {
         let engine = SpellEngine::with_backend(backend);
 
         assert_eq!(
-            engine.check("teh"),
+            engine.check("seperate"),
             Err(SpellError::InvalidSuggestion(
                 "suggestion exceeds the maximum word length"
             ))
         );
-        assert_eq!(engine.backend.calls.borrow().as_slice(), ["teh"]);
+        assert_eq!(engine.backend.calls.borrow().as_slice(), ["seperate"]);
     }
 
     #[test]
-    fn check_uses_only_the_last_four_eligible_words() {
-        let backend = FakeBackend::new([Ok(None), Ok(None), Ok(None), Ok(None)]);
+    fn check_uses_at_most_the_last_sixteen_eligible_words_in_source_order() {
+        let backend = FakeBackend::new([]);
         let engine = SpellEngine::with_backend(backend);
 
         let report = engine
-            .check("one two three four five six")
+            .check("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen")
             .expect("check succeeds");
 
         assert_eq!(
             engine.backend.calls.borrow().as_slice(),
-            ["three", "four", "five", "six"]
+            [
+                "two",
+                "three",
+                "four",
+                "five",
+                "six",
+                "seven",
+                "eight",
+                "nine",
+                "ten",
+                "eleven",
+                "twelve",
+                "thirteen",
+                "fourteen",
+                "fifteen",
+                "sixteen",
+                "seventeen",
+            ]
         );
         assert!(report.corrections.is_empty());
     }
@@ -258,27 +281,57 @@ mod tests {
         let backend = FakeBackend::new([Ok(Some("definitely".to_owned()))]);
         let engine = SpellEngine::with_backend(backend);
 
-        let report = engine.check("teh").expect("check succeeds");
+        let report = engine.check("seperate").expect("check succeeds");
 
         assert!(report.corrections.is_empty());
-        assert_eq!(engine.backend.calls.borrow().as_slice(), ["teh"]);
+        assert_eq!(engine.backend.calls.borrow().as_slice(), ["seperate"]);
+    }
+
+    #[test]
+    fn exact_corrections_bypass_the_backend_preserve_case_and_are_cached() {
+        let backend = FakeBackend::new([]);
+        let engine = SpellEngine::with_backend(backend);
+
+        assert_eq!(
+            engine
+                .suggest_prompt_word("REFRACTOR")
+                .expect("exact candidate"),
+            Some("REFACTOR".into())
+        );
+        assert_eq!(
+            engine
+                .check("REFRACTOR")
+                .expect("cached exact candidate")
+                .corrections
+                .len(),
+            1
+        );
+        assert_eq!(
+            engine
+                .suggest_prompt_word("ReFractor")
+                .expect("mixed case exact typo is rejected"),
+            None
+        );
+        assert!(engine.backend.calls.borrow().is_empty());
     }
 
     #[test]
     fn caches_accepted_and_rejected_corrections_across_entry_points() {
         let backend = FakeBackend::new([
-            Ok(Some("the".to_owned())),
+            Ok(Some("separate".to_owned())),
             Ok(Some("definitely".to_owned())),
         ]);
         let engine = SpellEngine::with_backend(backend);
 
         assert_eq!(
-            engine.suggest_prompt_word("teh").expect("valid candidate"),
-            Some("the".into())
+            engine
+                .suggest_prompt_word("seperate")
+                .expect("valid candidate"),
+            Some("separate".into())
         );
         assert_eq!(
             engine
-                .check("teh")
+                .check("seperate")
                 .expect("cached candidate")
                 .corrections
                 .len(),
@@ -286,19 +339,19 @@ mod tests {
         );
         assert_eq!(
             engine
-                .suggest_prompt_word("seperate")
+                .suggest_prompt_word("mispeling")
                 .expect("valid candidate"),
             None
         );
         assert!(engine
-            .check("seperate")
+            .check("mispeling")
             .expect("cached rejected candidate")
             .corrections
             .is_empty());
 
         assert_eq!(
             engine.backend.calls.borrow().as_slice(),
-            ["teh", "seperate"]
+            ["seperate", "mispeling"]
         );
     }
 
@@ -306,21 +359,24 @@ mod tests {
     fn backend_errors_are_retried_and_not_cached() {
         let backend = FakeBackend::new([
             Err(SpellError::InvalidSuggestion("dictionary unavailable")),
-            Ok(Some("the".to_owned())),
+            Ok(Some("separate".to_owned())),
         ]);
         let engine = SpellEngine::with_backend(backend);
 
         assert_eq!(
-            engine.check("teh"),
+            engine.check("seperate"),
             Err(SpellError::InvalidSuggestion("dictionary unavailable"))
         );
         assert_eq!(
             engine
-                .suggest_prompt_word("teh")
+                .suggest_prompt_word("seperate")
                 .expect("backend retry succeeds"),
-            Some("the".into())
+            Some("separate".into())
         );
-        assert_eq!(engine.backend.calls.borrow().as_slice(), ["teh", "teh"]);
+        assert_eq!(
+            engine.backend.calls.borrow().as_slice(),
+            ["seperate", "seperate"]
+        );
     }
 
     #[test]
@@ -330,7 +386,7 @@ mod tests {
         let engine = SpellEngine::with_backend(backend);
 
         assert_eq!(
-            engine.check("teh"),
+            engine.check("seperate"),
             Err(SpellError::InvalidSuggestion("dictionary unavailable"))
         );
     }
@@ -339,19 +395,21 @@ mod tests {
     #[test]
     fn native_backend_reports_unsupported_platform_for_a_valid_candidate() {
         assert_eq!(
-            SpellEngine::new().check("teh"),
+            SpellEngine::new().check("seperate"),
             Err(SpellError::UnsupportedPlatform)
         );
     }
 
     #[test]
     fn interactive_suggestion_checks_one_complete_token_with_the_same_policy() {
-        let backend = FakeBackend::new([Ok(Some("the".to_owned())), Ok(Some("the".to_owned()))]);
+        let backend = FakeBackend::new([Ok(Some("separate".to_owned()))]);
         let engine = SpellEngine::with_backend(backend);
 
         assert_eq!(
-            engine.suggest_prompt_word("teh").expect("valid candidate"),
-            Some("the".into())
+            engine
+                .suggest_prompt_word("seperate")
+                .expect("valid candidate"),
+            Some("separate".into())
         );
         assert_eq!(
             engine
@@ -359,7 +417,7 @@ mod tests {
                 .expect("filtered token"),
             None
         );
-        assert_eq!(engine.backend.calls.borrow().as_slice(), ["teh"]);
+        assert_eq!(engine.backend.calls.borrow().as_slice(), ["seperate"]);
     }
 
     #[test]

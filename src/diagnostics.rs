@@ -26,10 +26,7 @@ impl fmt::Display for UsageError {
             Self::MissingTextValue => write!(formatter, "missing value for --text"),
             Self::DuplicateText => write!(formatter, "--text may only be specified once"),
             Self::MissingProgram => {
-                write!(
-                    formatter,
-                    "usage: glide exec <codex|claude|gemini> [args...]"
-                )
+                write!(formatter, "usage: glide exec <program> [args...]")
             }
             Self::HelpArgumentsNotAllowed => write!(formatter, "help does not accept arguments"),
             Self::InvalidUtf8(value) => write!(formatter, "{value} must be valid UTF-8"),

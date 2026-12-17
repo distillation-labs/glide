@@ -20,7 +20,7 @@
 
 ## What Glide Is
 
-Glide is one local macOS command-line application. Its live mode runs a supported AI CLI in a pseudo-terminal (PTY) and can replace an eligible word with a native spelling suggestion when you type `Space`. Glide is not a daemon, hosted service, or public Rust library.
+Glide is one local macOS command-line application. Its live mode runs a local terminal CLI or coding harness in a pseudo-terminal (PTY) and can replace an eligible word with a native spelling suggestion when you type `Space`. Glide is not a daemon, hosted service, or public Rust library.
 
 ## Demo
 
@@ -30,16 +30,19 @@ Glide is one local macOS command-line application. Its live mode runs a supporte
 
 ## Live PTY Mode
 
-Build Glide, then launch a supported CLI through it:
+Build Glide, then launch any terminal CLI or coding harness through it:
 
 ```bash
 cargo build --release
 ./target/release/glide exec codex
 ./target/release/glide exec claude
 ./target/release/glide exec gemini
+./target/release/glide exec opencode
+./target/release/glide exec grok
+./target/release/glide exec pi
 ```
 
-Glide forwards input and output through a local PTY. When you type `Space`, it checks the current word being tracked and, if the word passes the candidate filter and macOS provides an acceptable suggestion, replaces it before forwarding the space. The default allowlist is `codex`, `claude`, and `gemini`.
+The program can be a command on `PATH` or an executable path, followed by any arguments it accepts. Glide forwards input and output through a local PTY. When you type `Space`, it checks the current word being tracked and, if the word passes the candidate filter and macOS provides an acceptable suggestion, replaces it before forwarding the space.
 
 ### Correction behavior and limits
 
@@ -50,13 +53,6 @@ Glide forwards input and output through a local PTY. When you type `Space`, it c
 - Corrections come from macOS `NSSpellChecker`. There is no backend for another operating system.
 - When portable-pty reports a numeric child exit code in the range 0–255, Glide propagates it. On Unix, a child terminated by a signal exits with the conventional status 128 plus the signal number. On session errors, Glide performs bounded PTY cleanup and attempts to restore the host terminal; cleanup or restoration failures produce a `glide: ...` diagnostic and exit 1.
 
-For local experiments, set `GLIDE_ALLOW_ANY` to exactly `1` to bypass the executable allowlist:
-
-```bash
-GLIDE_ALLOW_ANY=1 ./target/release/glide exec cat
-```
-
-If the variable is set to any other value, Glide rejects it. Use the override only when intentionally launching a non-allowlisted program.
 
 ## Check Command
 
@@ -91,7 +87,7 @@ Space and Enter show suggestions without applying them. Tab applies the correcte
 ## Project Structure
 
 - `src/main.rs`, `src/command_line.rs`, and `src/diagnostics.rs` — top-level dispatch, argument parsing, and error reporting
-- `src/live_mode.rs` and `src/live_mode/{input_parser,line_state,process_scope,program_policy,pty_session,termination_signals}.rs` — PTY launch, input parsing, process management, target validation, and live word tracking
+- `src/live_mode.rs` and `src/live_mode/{input_parser,line_state,process_scope,pty_session,termination_signals}.rs` — PTY launch, input parsing, process management, and live word tracking
 - `src/spell.rs` and `src/spell/{candidate_filter,correction_policy,native_backend,protocol_report}.rs` — spelling facade, native spelling, candidate filtering, correction policy, and check protocol
 - `share/glide.zsh` — zsh shell-buffer prototype
 - `assets/` — local demo and README artwork

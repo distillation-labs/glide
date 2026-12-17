@@ -1,11 +1,10 @@
 use std::process::{Command, Output, Stdio};
 
-const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide exec <codex|claude|gemini> [args...]\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n";
+const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide exec <program> [args...]\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n";
 
 fn run_glide(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_glide"))
         .args(args)
-        .env_remove("GLIDE_ALLOW_ANY")
         .output()
         .expect("Glide process starts")
 }
@@ -42,6 +41,7 @@ fn invalid_cli_arguments_exit_two_with_only_glide_diagnostics() {
         ),
         (&["check", "--unknown"], "unknown argument: --unknown"),
         (&["help", "extra"], "help does not accept arguments"),
+        (&["exec"], "usage: glide exec <program> [args...]"),
     ];
 
     for (args, diagnostic) in cases {
@@ -61,22 +61,11 @@ fn empty_and_filtered_check_text_exit_successfully_without_output() {
     }
 }
 
-#[test]
-fn unapproved_target_is_rejected_before_starting_a_pty() {
-    let output = run_glide(&["exec", "not-a-supported-cli"]);
-    assert_eq!(output.status.code(), Some(1));
-    assert_glide_only_diagnostic(
-        &output,
-        "interactive program is not allowlisted: allowed basenames: codex, claude, gemini",
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn redirected_stdin_fails_before_interactive_setup() {
     let output = Command::new(env!("CARGO_BIN_EXE_glide"))
         .args(["exec", "/bin/sh", "-c", "exit 0"])
-        .env("GLIDE_ALLOW_ANY", "1")
         .stdin(Stdio::null())
         .output()
         .expect("Glide process starts");
