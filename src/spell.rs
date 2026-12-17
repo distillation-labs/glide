@@ -28,7 +28,6 @@ pub(crate) enum SpellError {
         length: usize,
         expected_length: usize,
     },
-    InvalidNativeResult(&'static str),
     InvalidSuggestion(&'static str),
     PolicyFailure(&'static str),
 }
@@ -49,12 +48,6 @@ impl fmt::Display for SpellError {
                 "spellchecker returned range {location}..{} for a {expected_length}-byte word",
                 location.saturating_add(*length)
             ),
-            Self::InvalidNativeResult(message) => {
-                write!(
-                    formatter,
-                    "spellchecker returned an invalid result: {message}"
-                )
-            }
             Self::InvalidSuggestion(message) => {
                 write!(
                     formatter,
@@ -312,14 +305,14 @@ mod tests {
     #[test]
     fn backend_errors_are_retried_and_not_cached() {
         let backend = FakeBackend::new([
-            Err(SpellError::InvalidNativeResult("dictionary unavailable")),
+            Err(SpellError::InvalidSuggestion("dictionary unavailable")),
             Ok(Some("the".to_owned())),
         ]);
         let engine = SpellEngine::with_backend(backend);
 
         assert_eq!(
             engine.check("teh"),
-            Err(SpellError::InvalidNativeResult("dictionary unavailable"))
+            Err(SpellError::InvalidSuggestion("dictionary unavailable"))
         );
         assert_eq!(
             engine
@@ -332,14 +325,13 @@ mod tests {
 
     #[test]
     fn backend_errors_are_returned_without_becoming_corrections() {
-        let backend = FakeBackend::new([Err(SpellError::InvalidNativeResult(
-            "dictionary unavailable",
-        ))]);
+        let backend =
+            FakeBackend::new([Err(SpellError::InvalidSuggestion("dictionary unavailable"))]);
         let engine = SpellEngine::with_backend(backend);
 
         assert_eq!(
             engine.check("teh"),
-            Err(SpellError::InvalidNativeResult("dictionary unavailable"))
+            Err(SpellError::InvalidSuggestion("dictionary unavailable"))
         );
     }
 
@@ -374,13 +366,13 @@ mod tests {
     fn error_conversion_keeps_spell_error_as_the_application_error_source() {
         use std::error::Error as _;
 
-        let error = crate::diagnostics::Error::from(SpellError::InvalidNativeResult(
+        let error = crate::diagnostics::Error::from(SpellError::InvalidSuggestion(
             "dictionary unavailable",
         ));
 
         assert_eq!(
             error.source().map(ToString::to_string).as_deref(),
-            Some("spellchecker returned an invalid result: dictionary unavailable")
+            Some("spellchecker returned an invalid suggestion: dictionary unavailable")
         );
     }
 }
