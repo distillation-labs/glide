@@ -1,74 +1,87 @@
+mod cli;
+mod error;
 mod interactive;
 mod spell;
 
-use std::env;
-use std::process;
+use cli::Command;
+use error::Error;
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::process::ExitCode;
 
-fn main() {
-    if let Err(err) = run() {
-        eprintln!("promptfix: {err}");
-        process::exit(1);
+const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide check --text \"Explian how neurel networks works\"\n  glide exec codex\n  glide exec claude\n  glide exec gemini\n\nOUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n";
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let exit_code = exit_code_for(&error);
+            let _ = writeln!(io::stderr().lock(), "glide: {error}");
+            exit_code
+        }
+    }
+}
+
+fn run() -> Result<(), Error> {
+    match cli::parse(std::env::args_os().skip(1))? {
+        Command::Help => write_stdout(HELP_TEXT),
+        Command::Check { text } => {
+            let report = spell::SpellEngine::new()
+                .check_text(&text)
+                .map_err(|message| Error::operation_message("spell check failed", message))?;
+            write_stdout(&report)
+        }
+        Command::Exec { program, args } => run_interactive(program, args),
     }
 }
 
-fn run() -> Result<(), String> {
-    let mut args = env::args().skip(1);
-    match args.next().as_deref() {
-        Some("check") => {
-            let text = parse_check_args(args)?;
-            let engine = spell::SpellEngine::new();
-            let report = engine.check_text(&text)?;
-            print!("{report}");
-            Ok(())
-        }
-        Some("exec") => {
-            let (program, program_args) = parse_exec_args(args)?;
-            interactive::run(program, program_args)
-        }
-        Some("help") | Some("--help") | Some("-h") | None => {
-            print_usage();
-            Ok(())
-        }
-        Some(other) => Err(format!("unknown command: {other}")),
+fn run_interactive(program: OsString, args: Vec<OsString>) -> Result<(), Error> {
+    let program = into_interactive_string(program, "program name")?;
+    let args = args
+        .into_iter()
+        .map(|arg| into_interactive_string(arg, "child argument"))
+        .collect::<Result<Vec<_>, _>>()?;
+    interactive::run(program, args)
+        .map_err(|message| Error::operation_message("interactive mode failed", message))
+}
+
+fn into_interactive_string(value: OsString, kind: &'static str) -> Result<String, Error> {
+    value.into_string().map_err(|_| Error::child_argument(kind))
+}
+
+fn write_stdout(output: &str) -> Result<(), Error> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(output.as_bytes())?;
+    stdout.flush()?;
+    Ok(())
+}
+
+fn exit_code_for(error: &Error) -> ExitCode {
+    match error {
+        Error::Usage(_) => ExitCode::from(2),
+        _ => ExitCode::FAILURE,
     }
 }
 
-fn parse_check_args(mut args: impl Iterator<Item = String>) -> Result<String, String> {
-    let mut text = None;
+#[cfg(test)]
+mod tests {
+    use super::exit_code_for;
+    use crate::error::{Error, UsageError};
+    use std::io;
+    use std::process::ExitCode;
 
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--text" => {
-                let value = args
-                    .next()
-                    .ok_or_else(|| String::from("missing value for --text"))?;
-                text = Some(value);
-            }
-            other => return Err(format!("unknown argument: {other}")),
-        }
+    #[test]
+    fn maps_usage_and_runtime_errors_to_distinct_exit_codes() {
+        assert_eq!(
+            exit_code_for(&Error::Usage(UsageError::MissingText)),
+            ExitCode::from(2)
+        );
+        assert_eq!(
+            exit_code_for(&Error::Io(io::Error::new(
+                io::ErrorKind::Other,
+                "broken output"
+            ))),
+            ExitCode::FAILURE
+        );
     }
-
-    text.ok_or_else(|| String::from("usage: promptfix check --text \"...\""))
-}
-
-fn print_usage() {
-    println!("PromptFix");
-    println!();
-    println!("USAGE:");
-    println!("  promptfix check --text \"Explian how neurel networks works\"");
-    println!("  promptfix exec codex");
-    println!("  promptfix exec claude");
-    println!("  promptfix exec gemini");
-    println!();
-    println!("OUTPUT:");
-    println!("  MESSAGE <original> <replacement> <start> <end>");
-    println!("  APPLY <corrected text>");
-}
-
-fn parse_exec_args(mut args: impl Iterator<Item = String>) -> Result<(String, Vec<String>), String> {
-    let program = args
-        .next()
-        .ok_or_else(|| String::from("usage: promptfix exec <codex|claude|gemini> [args...]"))?;
-
-    Ok((program, args.collect()))
 }
