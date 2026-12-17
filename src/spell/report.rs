@@ -173,10 +173,7 @@ mod tests {
             .expect("APPLY64 record");
         let encoded = encoded_line.strip_prefix("APPLY64 ").expect("prefix");
 
-        assert_eq!(
-            apply_line,
-            "APPLY the\\\\path\\nnext\\rline\\tend\\u{1b}"
-        );
+        assert_eq!(apply_line, "APPLY the\\\\path\\nnext\\rline\\tend\\u{1b}");
         assert_eq!(
             STANDARD.decode(encoded).expect("base64 payload"),
             report.corrected_text.as_bytes()
