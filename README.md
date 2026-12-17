@@ -28,6 +28,18 @@ Glide is one local macOS command-line application. Its live mode runs a local te
 
 [Open the demo video](./assets/Demo.mp4)
 
+## Installation
+
+Glide is macOS only, because its suggestions come from the macOS spell checker.
+
+Install the latest release with Homebrew:
+
+```bash
+brew install jassskalkat/glide/glide
+```
+
+Then start a tool through Glide, for example `glide exec opencode` or `glide exec copilot`. Update later with `brew upgrade glide`. To build from source instead, follow [Build and Run](#build-and-run) below.
+
 ## Live PTY Mode
 
 Build Glide, then launch any terminal CLI or coding harness through it:
@@ -111,6 +123,12 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --locked
 ```
+
+## Releasing
+
+1. Bump `version` in `Cargo.toml`, then run `cargo update -w` so `Cargo.lock` matches.
+2. Commit the change and push a `vX.Y.Z` tag. The release workflow runs the checks above, builds a universal macOS binary, and publishes a binary tarball, a source tarball without demo assets, and checksums.
+3. Update `url` and `sha256` in the Homebrew tap formula (`jassskalkat/homebrew-glide`, `Formula/glide.rb`), then push the tap. Users update with `brew upgrade glide`.
 
 ## License
 
