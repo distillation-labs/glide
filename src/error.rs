@@ -1,7 +1,6 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::io;
-use std::process::ExitStatus;
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum UsageError {
@@ -11,6 +10,7 @@ pub(crate) enum UsageError {
     MissingTextValue,
     DuplicateText,
     MissingProgram,
+    HelpArgumentsNotAllowed,
     InvalidUtf8(&'static str),
 }
 
@@ -23,8 +23,12 @@ impl fmt::Display for UsageError {
             Self::MissingTextValue => write!(formatter, "missing value for --text"),
             Self::DuplicateText => write!(formatter, "--text may only be specified once"),
             Self::MissingProgram => {
-                write!(formatter, "usage: glide exec <codex|claude|gemini> [args...]")
+                write!(
+                    formatter,
+                    "usage: glide exec <codex|claude|gemini> [args...]"
+                )
             }
+            Self::HelpArgumentsNotAllowed => write!(formatter, "help does not accept arguments"),
             Self::InvalidUtf8(value) => write!(formatter, "{value} must be valid UTF-8"),
         }
     }
@@ -35,10 +39,6 @@ impl StdError for UsageError {}
 pub(crate) enum Error {
     Usage(UsageError),
     Io(io::Error),
-    Worker {
-        context: &'static str,
-        source: Box<dyn StdError + Send + Sync>,
-    },
     WorkerPanic {
         worker: &'static str,
     },
@@ -50,27 +50,13 @@ pub(crate) enum Error {
         context: &'static str,
         source: Box<dyn StdError + Send + Sync>,
     },
+    #[cfg(not(unix))]
     UnsupportedPlatform {
         operation: &'static str,
     },
-    BackendResponse {
-        status: u16,
-        message: String,
-    },
-    ChildExit(ExitStatus),
 }
 
 impl Error {
-    pub(crate) fn worker<E>(context: &'static str, source: E) -> Self
-    where
-        E: StdError + Send + Sync + 'static,
-    {
-        Self::Worker {
-            context,
-            source: Box::new(source),
-        }
-    }
-
     pub(crate) fn operation<E>(context: &'static str, source: E) -> Self
     where
         E: StdError + Send + Sync + 'static,
@@ -81,25 +67,15 @@ impl Error {
         }
     }
 
-    pub(crate) fn operation_message(context: &'static str, message: String) -> Self {
-        Self::operation(context, MessageError(message))
-    }
-
-    pub(crate) fn pty<E>(context: &'static str, source: E) -> Self
-    where
-        E: StdError + Send + Sync + 'static,
-    {
-        Self::Pty {
+    pub(crate) fn operation_message(context: &'static str, message: impl Into<String>) -> Self {
+        Self::Operation {
             context,
-            source: Box::new(source),
+            source: Box::new(MessageError(message.into())),
         }
     }
 
-    pub(crate) fn child_argument(kind: &'static str) -> Self {
-        Self::operation_message(
-            "interactive compatibility requires UTF-8",
-            format!("cannot pass a non-UTF-8 {kind}"),
-        )
+    pub(crate) fn pty(context: &'static str, source: Box<dyn StdError + Send + Sync>) -> Self {
+        Self::Pty { context, source }
     }
 }
 
@@ -108,17 +84,14 @@ impl fmt::Display for Error {
         match self {
             Self::Usage(error) => error.fmt(formatter),
             Self::Io(error) => write!(formatter, "I/O error: {error}"),
-            Self::Worker { context, source }
-            | Self::Operation { context, source }
-            | Self::Pty { context, source } => write!(formatter, "{context}: {source}"),
+            Self::Operation { context, source } | Self::Pty { context, source } => {
+                write!(formatter, "{context}: {source}")
+            }
             Self::WorkerPanic { worker } => write!(formatter, "{worker} worker panicked"),
+            #[cfg(not(unix))]
             Self::UnsupportedPlatform { operation } => {
                 write!(formatter, "{operation} is not supported on this platform")
             }
-            Self::BackendResponse { status, message } => {
-                write!(formatter, "backend response {status}: {message}")
-            }
-            Self::ChildExit(status) => write!(formatter, "target cli exited with status {status}"),
         }
     }
 }
@@ -128,11 +101,6 @@ impl fmt::Debug for Error {
         match self {
             Self::Usage(error) => formatter.debug_tuple("Usage").field(error).finish(),
             Self::Io(error) => formatter.debug_tuple("Io").field(error).finish(),
-            Self::Worker { context, source } => formatter
-                .debug_struct("Worker")
-                .field("context", context)
-                .field("source", source)
-                .finish(),
             Self::WorkerPanic { worker } => formatter
                 .debug_struct("WorkerPanic")
                 .field("worker", worker)
@@ -147,16 +115,11 @@ impl fmt::Debug for Error {
                 .field("context", context)
                 .field("source", source)
                 .finish(),
+            #[cfg(not(unix))]
             Self::UnsupportedPlatform { operation } => formatter
                 .debug_struct("UnsupportedPlatform")
                 .field("operation", operation)
                 .finish(),
-            Self::BackendResponse { status, message } => formatter
-                .debug_struct("BackendResponse")
-                .field("status", status)
-                .field("message", message)
-                .finish(),
-            Self::ChildExit(status) => formatter.debug_tuple("ChildExit").field(status).finish(),
         }
     }
 }
@@ -166,13 +129,10 @@ impl StdError for Error {
         match self {
             Self::Usage(error) => Some(error),
             Self::Io(error) => Some(error),
-            Self::Worker { source, .. }
-            | Self::Operation { source, .. }
-            | Self::Pty { source, .. } => Some(source.as_ref()),
+            Self::Operation { source, .. } | Self::Pty { source, .. } => Some(source.as_ref()),
             Self::WorkerPanic { .. } => None,
-            Self::UnsupportedPlatform { .. }
-            | Self::BackendResponse { .. }
-            | Self::ChildExit(_) => None,
+            #[cfg(not(unix))]
+            Self::UnsupportedPlatform { .. } => None,
         }
     }
 }
