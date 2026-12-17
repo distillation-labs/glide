@@ -16,7 +16,7 @@ macOS.
 Install it with Homebrew:
 
 ```bash
-brew install jassskalkat/glide/glide
+brew install distillation-labs/tap/glide
 ```
 
 Update it later with this command:
