@@ -1,18 +1,23 @@
 [package]
-name = "promptfix"
+name = "glide"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.78"
 description = "T9-style spelling suggestions for terminal prompts"
+readme = "README.md"
 license = "MIT"
 
 [dependencies]
+base64 = "0.22.1"
 crossterm = "0.28.1"
+libc = "0.2"
 portable-pty = "0.8.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-cocoa = "0.26.1"
-objc = "0.2.7"
+objc2 = { version = "0.6.2", default-features = false, features = ["std"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSSpellChecker"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSObjCRuntime", "NSRange", "NSString"] }
 
 [[bin]]
-name = "promptfix"
+name = "glide"
 path = "src/main.rs"

@@ -1,74 +1,131 @@
-mod interactive;
+//! Glide's command-line entry point and top-level dispatch.
+
+mod command_line;
+mod diagnostics;
+mod live_mode;
 mod spell;
 
-use std::env;
-use std::process;
+use command_line::Command;
+use diagnostics::Error;
+use live_mode::ChildOutcome;
+use std::io::{self, Write};
+use std::process::ExitCode;
 
-fn main() {
-    if let Err(err) = run() {
-        eprintln!("promptfix: {err}");
-        process::exit(1);
+/// Runs Glide and converts errors into user-facing exit statuses.
+fn main() -> ExitCode {
+    match run() {
+        Ok(exit_code) => exit_code,
+        Err(error) => report_error(&error),
     }
 }
 
-fn run() -> Result<(), String> {
-    let mut args = env::args().skip(1);
-    match args.next().as_deref() {
-        Some("check") => {
-            let text = parse_check_args(args)?;
-            let engine = spell::SpellEngine::new();
-            let report = engine.check_text(&text)?;
-            print!("{report}");
-            Ok(())
+/// Parses the command line and dispatches to the selected subsystem.
+fn run() -> Result<ExitCode, Error> {
+    match command_line::parse(std::env::args_os().skip(1))? {
+        Command::Help => {
+            write_stdout(command_line::HELP_TEXT)?;
+            Ok(ExitCode::SUCCESS)
         }
-        Some("exec") => {
-            let (program, program_args) = parse_exec_args(args)?;
-            interactive::run(program, program_args)
+        Command::Check { text } => {
+            let report = spell::SpellEngine::new().check(&text)?;
+            write_stdout(&report.to_protocol_string())?;
+            Ok(ExitCode::SUCCESS)
         }
-        Some("help") | Some("--help") | Some("-h") | None => {
-            print_usage();
-            Ok(())
+        Command::Exec { program, args } => {
+            let status = live_mode::run(program, args)?;
+            Ok(exit_code_for_child(status))
         }
-        Some(other) => Err(format!("unknown command: {other}")),
     }
 }
 
-fn parse_check_args(mut args: impl Iterator<Item = String>) -> Result<String, String> {
-    let mut text = None;
+/// Writes and flushes a complete value to standard output.
+fn write_stdout(output: &str) -> Result<(), Error> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(output.as_bytes())?;
+    stdout.flush()?;
+    Ok(())
+}
 
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--text" => {
-                let value = args
-                    .next()
-                    .ok_or_else(|| String::from("missing value for --text"))?;
-                text = Some(value);
+/// Maps application errors to their process exit status.
+fn exit_code_for_error(error: &Error) -> ExitCode {
+    match error {
+        Error::Usage(_) => ExitCode::from(2),
+        _ => ExitCode::FAILURE,
+    }
+}
+
+/// Converts a child outcome to a conventional shell exit status.
+fn exit_code_for_child(outcome: ChildOutcome) -> ExitCode {
+    let code = match outcome {
+        ChildOutcome::Exited(code) => code,
+        ChildOutcome::Signaled(signal) => {
+            signal.saturating_add(128).clamp(0, i32::from(u8::MAX)) as u8
+        }
+    };
+    ExitCode::from(code)
+}
+
+/// Prints a sanitized diagnostic and returns its process exit status.
+fn report_error(error: &Error) -> ExitCode {
+    let exit_code = exit_code_for_error(error);
+    let message = error
+        .to_string()
+        .chars()
+        .map(|character| {
+            if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                character
             }
-            other => return Err(format!("unknown argument: {other}")),
-        }
+        })
+        .collect::<String>();
+    match writeln!(io::stderr().lock(), "glide: {message}") {
+        Ok(()) => exit_code,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{exit_code_for_child, exit_code_for_error};
+    use crate::diagnostics::{Error, UsageError};
+    use crate::live_mode::ChildOutcome;
+    use std::io;
+    use std::process::ExitCode;
+
+    #[test]
+    fn maps_usage_and_runtime_errors_to_distinct_exit_codes() {
+        assert_eq!(
+            exit_code_for_error(&Error::Usage(UsageError::MissingText)),
+            ExitCode::from(2)
+        );
+        assert_eq!(
+            exit_code_for_error(&Error::Io(io::Error::other("broken output"))),
+            ExitCode::FAILURE
+        );
     }
 
-    text.ok_or_else(|| String::from("usage: promptfix check --text \"...\""))
-}
+    #[test]
+    fn preserves_normal_child_exit_codes() {
+        assert_eq!(
+            exit_code_for_child(ChildOutcome::Exited(37)),
+            ExitCode::from(37)
+        );
+        assert_eq!(
+            exit_code_for_child(ChildOutcome::Exited(u8::MAX)),
+            ExitCode::from(u8::MAX)
+        );
+    }
 
-fn print_usage() {
-    println!("PromptFix");
-    println!();
-    println!("USAGE:");
-    println!("  promptfix check --text \"Explian how neurel networks works\"");
-    println!("  promptfix exec codex");
-    println!("  promptfix exec claude");
-    println!("  promptfix exec gemini");
-    println!();
-    println!("OUTPUT:");
-    println!("  MESSAGE <original> <replacement> <start> <end>");
-    println!("  APPLY <corrected text>");
-}
-
-fn parse_exec_args(mut args: impl Iterator<Item = String>) -> Result<(String, Vec<String>), String> {
-    let program = args
-        .next()
-        .ok_or_else(|| String::from("usage: promptfix exec <codex|claude|gemini> [args...]"))?;
-
-    Ok((program, args.collect()))
+    #[test]
+    fn maps_child_signal_termination_to_shell_status() {
+        assert_eq!(
+            exit_code_for_child(ChildOutcome::Signaled(9)),
+            ExitCode::from(137)
+        );
+        assert_eq!(
+            exit_code_for_child(ChildOutcome::Signaled(i32::MAX)),
+            ExitCode::from(u8::MAX)
+        );
+    }
 }

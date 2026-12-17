@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Xsamsx/T9T/7adbf119255f95b0427f2845d109a4d9256901e9/assets/readme-hero.svg" alt="T9T hero" width="980" />
+  <img src="./assets/readme-hero.svg" alt="Glide, spelling corrections for terminal AI prompts on macOS" width="980" />
 </p>
 
 <p align="center">
@@ -8,170 +8,109 @@
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-0f172a?style=for-the-badge"></a>
 </p>
 
-<h1 align="center">T9T</h1>
+<h1 align="center">Glide</h1>
 
 <p align="center">
-  T9 for terminal AI.
+  Local spelling corrections for terminal AI prompts on macOS.
 </p>
 
 <p align="center">
-  A local macOS utility that sits in front of <code>codex</code>, <code>claude</code>, or <code>gemini</code> and fixes obvious prompt typos before the final input is sent.
+  <a href="./assets/Demo.mp4"><strong>Watch the demo</strong></a>
 </p>
 
-<p align="center">
-  <code>Explian how neurel networks works</code> becomes cleaner without leaving the keyboard.
-</p>
+## What Glide Is
 
-<p align="center">
-  <a href="https://github.com/Xsamsx/T9T/raw/main/assets/Demo.mp4"><strong>Watch the 1-minute demo</strong></a>
-</p>
+Glide is one local macOS command-line application. Its live mode runs a local terminal CLI or coding harness in a pseudo-terminal (PTY) and can replace an eligible word with a native spelling suggestion when you type `Space`. Glide is not a daemon, hosted service, or public Rust library.
 
 ## Demo
 
-[![T9T demo preview](./assets/demo-preview.gif)](https://github.com/Xsamsx/T9T/raw/main/assets/Demo.mp4)
+[![Glide demo preview](./assets/demo-preview.gif)](./assets/Demo.mp4)
 
-[Open the demo video](https://github.com/Xsamsx/T9T/raw/main/assets/Demo.mp4)
+[Open the demo video](./assets/Demo.mp4)
 
-## Why This Exists
+## Live PTY Mode
 
-Terminal AI sessions are fast. Your fingers are faster. The result is a steady stream of small prompt typos that break flow and make your inputs noisier than they need to be.
-
-T9T is a narrow tool built for that exact problem. It brings T9-style forgiveness to terminal AI workflows while staying out of the way of commands, paths, flags, variables, and other code-like input.
-
-## What It Does
-
-- launches an AI CLI inside a PTY wrapper
-- watches the prompt text you type locally
-- checks the recent word when you press `Space`
-- rewrites obvious spelling mistakes in place
-- skips paths, flags, URLs, numbers, variables, and code-like tokens
-
-The current binary name is `promptfix`. The product idea and branding are `T9T`.
-
-## Why It Feels Different
-
-T9T is not a new terminal emulator.
-
-It is not a cloud writing assistant.
-
-It is not trying to rewrite your whole sentence.
-
-It is a thin local correction layer designed to preserve terminal flow.
-
-## Current Scope
-
-Today, T9T supports:
-
-- `promptfix exec codex`
-- `promptfix exec claude`
-- `promptfix exec gemini`
-
-It is currently macOS-only because suggestions come from the native macOS spellchecker via `NSSpellChecker`.
-
-## Before / After
-
-```text
-Before: Explian how neurel networks works
-After:  Explian how neural networks works
-```
-
-The behavior is intentionally conservative. The tool would rather miss a correction than mutate something risky.
-
-## Build And Run
+Build Glide, then launch any terminal CLI or coding harness through it:
 
 ```bash
 cargo build --release
-./target/release/promptfix exec codex
+./target/release/glide exec codex
+./target/release/glide exec claude
+./target/release/glide exec gemini
+./target/release/glide exec opencode
+./target/release/glide exec grok
+./target/release/glide exec pi
 ```
 
-You can swap `codex` for `claude` or `gemini`.
+The program can be a command on `PATH` or an executable path, followed by any arguments it accepts. Glide forwards input and output through a local PTY. When you type `Space`, it checks the current word being tracked and, if the word passes the candidate filter and macOS provides an acceptable suggestion, replaces it before forwarding the space.
 
-If you want it to feel native in your shell:
+### Correction behavior and limits
 
-```bash
-alias codex='/path/to/t9t/target/release/promptfix exec codex'
-alias claude='/path/to/t9t/target/release/promptfix exec claude'
-alias gemini='/path/to/t9t/target/release/promptfix exec gemini'
-```
+- A bounded, exact lookup corrects common coding-prompt typos before native lookup, including fast typo candidates that may be missing from the system dictionary. Other native candidates use the first proposed correction returned by macOS `NSSpellChecker`, rather than requesting a guesses array. Glide accepts a proposal only when its deterministic Damerau–Levenshtein distance is one or two edits and its capitalization style matches; it does not rank alternative proposals or check meaning. The native correction can still be wrong.
+- Candidates must be at least three characters and contain only ASCII letters or the ASCII apostrophe (`'`), with at least one ASCII letter. Tokens containing other punctuation or digits are skipped; apostrophes are allowed only as part of this ASCII-word token policy. Exact allowlisted technical vocabulary is protected from native lookup, and unknown mixed-case or all-uppercase identifiers bypass the native backend. Safe unknown lowercase and title-case words retain native fallback; this remains an exact, bounded vocabulary policy rather than fuzzy code detection.
+- The PTY wrapper tracks keystrokes, not the child application's internal state. It cannot reliably tell whether the child is in a prompt, editor, code block, or another input mode, and an eligible word in code-like input that is not covered by the protection policy can be changed.
+- Glide uses the terminal's configured termios erase byte for backspace tracking. Unknown input, escape sequences, paste, and non-ASCII input invalidate live word tracking until Enter starts a new line; input bytes are still forwarded unchanged.
+- Corrections come from macOS `NSSpellChecker`. There is no backend for another operating system.
+- When portable-pty reports a numeric child exit code in the range 0–255, Glide propagates it. On Unix, a child terminated by a signal exits with the conventional status 128 plus the signal number. On session errors, Glide performs bounded PTY cleanup and attempts to restore the host terminal; cleanup or restoration failures produce a `glide: ...` diagnostic and exit 1.
 
-## How It Works
-
-1. Launch your AI CLI through `promptfix exec ...`
-2. Type naturally in the terminal
-3. Press `Space` after a word
-4. T9T checks the recent natural-language token
-5. If the correction is obvious, it rewrites the word before the CLI consumes the final prompt
-
-## Trust Model
-
-This project only works if users trust it. The current prototype stays deliberately narrow:
-
-- correction currently happens only on `Space`
-- only recent natural-language-like words are checked
-- command and code-like tokens are skipped
-- supported targets are restricted by default to `codex`, `claude`, and `gemini`
-- uncertain corrections are ignored
-
-For local experiments, you can bypass the target restriction:
-
-```bash
-PROMPTFIX_ALLOW_ANY=1 ./target/release/promptfix exec cat
-```
 
 ## Check Command
 
-The lower-level checker is also available:
+`glide check` checks eligible words among the last 16 eligible tokens and prints any suggestions and the corrected text:
 
 ```bash
-./target/release/promptfix check --text "Explian how neurel networks works"
+./target/release/glide check --text "Explian how neurel networks works"
 ```
 
-Example output:
+Example output; the actual suggestions depend on the macOS spelling dictionary:
 
 ```text
+MESSAGE Explian Explain 0 7
 MESSAGE neurel neural 12 18
-APPLY Explian how neural networks works
+APPLY Explain how neural networks works
+APPLY64 RXhwbGFpbiBob3cgbmV1cmFsIG5ldHdvcmtzIHdvcmtz
 ```
 
-## zsh Prototype
+`MESSAGE` reports each correction as its original word, replacement, and zero-based start and end offsets into the original input's UTF-8 bytes. The start is inclusive and the end is exclusive; these are byte offsets, not character indices. `APPLY` is a human-readable, escaped display form and is not authoritative for reconstructing text. `APPLY64` is the standard Base64 encoding of the exact corrected UTF-8 bytes and is authoritative for shell consumers.
 
-The earlier shell-buffer prototype still exists:
+No correction is represented by exactly empty output. Any nonempty output that does not match the complete protocol framing is an error. Shell consumers decode `APPLY64`, validate the result against the `MESSAGE` records and original buffer, and surface command or protocol errors rather than silently ignoring them. Unlike live mode, this command works on complete whitespace-separated tokens. It skips tokens containing punctuation or digits, and skips a first token that exactly matches a known command name. It does not interpret sentence meaning or guarantee that a suggested word is appropriate.
+
+## zsh Shell-Buffer Prototype
+
+The zsh integration is separate from live PTY mode. It checks zsh's editable command buffer before the command runs; it does not wrap or observe an already-running AI CLI. With `glide` available on `PATH`, load it in zsh with:
+
+```zsh
+source ./share/glide.zsh
+```
+
+Space and Enter show suggestions without applying them. Tab applies the corrected buffer when suggestions are available; otherwise it runs normal completion. The integration validates decoded `APPLY64` against the `MESSAGE` records and original buffer, and surfaces command and protocol errors rather than silently ignoring them.
+
+## Project Structure
+
+- `src/main.rs`, `src/command_line.rs`, and `src/diagnostics.rs` — top-level dispatch, argument parsing, and error reporting
+- `src/live_mode.rs` and `src/live_mode/{input_parser,line_state,process_scope,pty_session,termination_signals}.rs` — PTY launch, input parsing, process management, and live word tracking
+- `src/spell.rs` and `src/spell/{candidate_filter,correction_policy,native_backend,protocol_report}.rs` — spelling facade, native spelling, candidate filtering, correction policy, and check protocol
+- `share/glide.zsh` — zsh shell-buffer prototype
+- `assets/` — local demo and README artwork
+
+## Build and Run
+
+Requirements: Rust 1.78 or newer and macOS. From the project root:
 
 ```bash
-source /path/to/t9t/share/promptfix.zsh
+cargo build --release
+./target/release/glide --help
 ```
 
-That version only works before a command launches. It does not affect an already-running interactive CLI.
+## Development Checks
 
-## Roadmap
+Run these checks after implementation changes:
 
-Near-term:
-
-- improve suggestion quality for tricky typos
-- add undo for the last applied correction
-- add a suspend or toggle control inside sessions
-- improve cursor and edit tracking
-- package for Homebrew
-
-Longer-term:
-
-- better per-app heuristics for `codex`, `claude`, and `gemini`
-- optional personal dictionary support
-- cross-platform spell engines
-
-## Positioning
-
-The strongest short description is:
-
-`T9T brings T9-style typo correction to terminal AI tools on macOS.`
-
-The strongest headline is:
-
-`T9 for terminal AI.`
-
-Useful one-paragraph product copy:
-
-`T9T adds a local spell layer to terminal AI workflows on macOS. Run Codex, Claude, or Gemini through it and obvious prompt typos get fixed as you type, without touching paths, flags, URLs, or code-like tokens.`
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --locked
+```
 
 ## License
 
