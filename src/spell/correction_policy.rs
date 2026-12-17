@@ -29,9 +29,7 @@ pub(super) fn accept_suggestion(original: &str, suggestion: &str) -> Result<bool
         return Ok(false);
     }
 
-    let original_folded = original.to_ascii_lowercase();
-    let suggestion_folded = suggestion.to_ascii_lowercase();
-    let Some(distance) = damerau_levenshtein(&original_folded, &suggestion_folded) else {
+    let Some(distance) = damerau_levenshtein(original, suggestion) else {
         return Ok(false);
     };
     Ok((1..=2).contains(&distance))
@@ -39,11 +37,15 @@ pub(super) fn accept_suggestion(original: &str, suggestion: &str) -> Result<bool
 
 /// Checks for a nonempty ASCII word containing letters and apostrophes only.
 pub(super) fn is_ascii_word(word: &str) -> bool {
-    !word.is_empty()
-        && word.bytes().any(|byte| byte.is_ascii_alphabetic())
-        && word
-            .bytes()
-            .all(|byte| byte.is_ascii_alphabetic() || byte == b'\'')
+    let mut has_letter = false;
+    for byte in word.bytes() {
+        if byte.is_ascii_alphabetic() {
+            has_letter = true;
+        } else if byte != b'\'' {
+            return false;
+        }
+    }
+    has_letter
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,19 +57,25 @@ enum CapitalizationStyle {
 }
 
 fn capitalization_style(word: &str) -> CapitalizationStyle {
-    let letters = word
-        .bytes()
-        .filter(u8::is_ascii_alphabetic)
-        .collect::<Vec<_>>();
-    if letters.iter().all(u8::is_ascii_lowercase) {
+    let mut letters = word.bytes().filter(u8::is_ascii_alphabetic);
+    let Some(first) = letters.next() else {
+        return CapitalizationStyle::Mixed;
+    };
+    let mut has_lower = first.is_ascii_lowercase();
+    let mut has_upper = first.is_ascii_uppercase();
+    let mut rest_are_lower = true;
+
+    for letter in letters {
+        has_lower |= letter.is_ascii_lowercase();
+        has_upper |= letter.is_ascii_uppercase();
+        rest_are_lower &= letter.is_ascii_lowercase();
+    }
+
+    if !has_upper {
         CapitalizationStyle::Lower
-    } else if letters.iter().all(u8::is_ascii_uppercase) {
+    } else if !has_lower {
         CapitalizationStyle::Upper
-    } else if letters.first().is_some_and(u8::is_ascii_uppercase)
-        && letters
-            .get(1..)
-            .is_some_and(|rest| rest.iter().all(u8::is_ascii_lowercase))
-    {
+    } else if first.is_ascii_uppercase() && rest_are_lower {
         CapitalizationStyle::Title
     } else {
         CapitalizationStyle::Mixed
@@ -75,6 +83,8 @@ fn capitalization_style(word: &str) -> CapitalizationStyle {
 }
 
 fn damerau_levenshtein(left: &str, right: &str) -> Option<usize> {
+    const MATRIX_WIDTH: usize = MAX_WORD_BYTES + 2;
+
     let left = left.as_bytes();
     let right = right.as_bytes();
     let left_len = left.len();
@@ -83,47 +93,46 @@ fn damerau_levenshtein(left: &str, right: &str) -> Option<usize> {
         return None;
     }
     let max_distance = left_len + right_len;
-    let mut matrix = vec![vec![0usize; right_len + 2]; left_len + 2];
+    let mut matrix = [0usize; MATRIX_WIDTH * MATRIX_WIDTH];
     let mut last_seen = [0usize; 256];
+    let cell = |row: usize, column: usize| row * MATRIX_WIDTH + column;
 
-    matrix[0][0] = max_distance;
+    matrix[0] = max_distance;
     for index in 0..=left_len {
-        matrix[index + 1][0] = max_distance;
-        matrix[index + 1][1] = index;
+        matrix[cell(index + 1, 0)] = max_distance;
+        matrix[cell(index + 1, 1)] = index;
     }
     for index in 0..=right_len {
-        matrix[0][index + 1] = max_distance;
-        matrix[1][index + 1] = index;
+        matrix[cell(0, index + 1)] = max_distance;
+        matrix[cell(1, index + 1)] = index;
     }
 
     for left_index in 1..=left_len {
         let mut last_match_column = 0usize;
         for right_index in 1..=right_len {
-            let previous_row = last_seen[right[right_index - 1] as usize];
+            let right_byte = right[right_index - 1];
+            let previous_row = last_seen[right_byte.to_ascii_lowercase() as usize];
             let previous_column = last_match_column;
-            let substitution_cost = if left[left_index - 1] == right[right_index - 1] {
-                0
-            } else {
-                1
-            };
+            let substitution_cost =
+                usize::from(!left[left_index - 1].eq_ignore_ascii_case(&right_byte));
             if substitution_cost == 0 {
                 last_match_column = right_index;
             }
 
-            let substitution = matrix[left_index][right_index] + substitution_cost;
-            let insertion = matrix[left_index + 1][right_index] + 1;
-            let deletion = matrix[left_index][right_index + 1] + 1;
-            let transposition = matrix[previous_row][previous_column]
+            let substitution = matrix[cell(left_index, right_index)] + substitution_cost;
+            let insertion = matrix[cell(left_index + 1, right_index)] + 1;
+            let deletion = matrix[cell(left_index, right_index + 1)] + 1;
+            let transposition = matrix[cell(previous_row, previous_column)]
                 + (left_index - previous_row - 1)
                 + 1
                 + (right_index - previous_column - 1);
-            matrix[left_index + 1][right_index + 1] =
+            matrix[cell(left_index + 1, right_index + 1)] =
                 substitution.min(insertion).min(deletion).min(transposition);
         }
-        last_seen[left[left_index - 1] as usize] = left_index;
+        last_seen[left[left_index - 1].to_ascii_lowercase() as usize] = left_index;
     }
 
-    Some(matrix[left_len + 1][right_len + 1])
+    Some(matrix[cell(left_len + 1, right_len + 1)])
 }
 
 #[cfg(test)]
@@ -156,6 +165,24 @@ mod tests {
                 Err(SpellError::InvalidSuggestion(
                     "suggestion must contain only ASCII letters and apostrophes"
                 ))
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_current_capitalization_policy() {
+        for (original, suggestion, expected) in [
+            ("word", "wrod", true),
+            ("WORD", "WROD", true),
+            ("Word", "Wrod", true),
+            ("wORd", "wROd", true),
+            ("Word", "word", false),
+            ("word", "WORD", false),
+        ] {
+            assert_eq!(
+                accept_suggestion(original, suggestion),
+                Ok(expected),
+                "{original:?} -> {suggestion:?}"
             );
         }
     }
