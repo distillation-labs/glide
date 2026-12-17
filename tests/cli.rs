@@ -1,4 +1,4 @@
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide exec <codex|claude|gemini> [args...]\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n";
 
@@ -68,5 +68,45 @@ fn unapproved_target_is_rejected_before_starting_a_pty() {
     assert_glide_only_diagnostic(
         &output,
         "interactive program is not allowlisted: allowed basenames: codex, claude, gemini",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_stdin_fails_before_interactive_setup() {
+    let output = Command::new(env!("CARGO_BIN_EXE_glide"))
+        .args(["exec", "/bin/sh", "-c", "exit 0"])
+        .env("GLIDE_ALLOW_ANY", "1")
+        .stdin(Stdio::null())
+        .output()
+        .expect("Glide process starts");
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_glide_only_diagnostic(
+        &output,
+        "interactive stdin is not a terminal: attach a terminal to stdin",
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn zsh_protocol_tests_run_when_zsh_is_available() {
+    let zsh_available = Command::new("zsh").arg("--version").output();
+    match zsh_available {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Ok(_) => {}
+        Err(error) => panic!("could not check zsh availability: {error}"),
+    }
+
+    let output = Command::new("zsh")
+        .arg("tests/zsh_protocol.zsh")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("zsh protocol test starts");
+    assert!(
+        output.status.success(),
+        "zsh protocol test failed:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }
