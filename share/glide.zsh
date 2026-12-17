@@ -12,8 +12,31 @@ typeset -ga _GLIDE_MESSAGE_ENDS=()
 typeset -ga _GLIDE_MESSAGE_ORIGINALS=()
 typeset -ga _GLIDE_MESSAGE_REPLACEMENTS=()
 
-# Report shell-consumer errors without mutating the editable buffer.
+# Keep one complete check result so repeated widget actions do not invoke Glide again.
+typeset -g _GLIDE_CACHE_VALID=0
+typeset -g _GLIDE_CACHE_BIN=""
+typeset -g _GLIDE_CACHE_BUFFER=""
+typeset -g _GLIDE_CACHE_STATUS=0
+typeset -g _GLIDE_CACHE_OUTPUT=""
+typeset -g _GLIDE_CACHE_APPLY64=""
+typeset -g _GLIDE_CACHE_DECODED_BUFFER=""
+typeset -g _GLIDE_CACHE_HAS_CORRECTION=0
+typeset -g _GLIDE_CACHE_HINT=""
+typeset -g _GLIDE_CACHE_ERROR=""
+typeset -ga _GLIDE_CACHE_MESSAGE_STARTS=()
+typeset -ga _GLIDE_CACHE_MESSAGE_ENDS=()
+typeset -ga _GLIDE_CACHE_MESSAGE_ORIGINALS=()
+typeset -ga _GLIDE_CACHE_MESSAGE_REPLACEMENTS=()
+
+# Report shell-consumer errors without retaining partially parsed protocol state.
 _glide_report_error() {
+  _GLIDE_APPLY64=""
+  _GLIDE_DECODED_BUFFER=""
+  _GLIDE_HAS_CORRECTION=0
+  _GLIDE_MESSAGE_STARTS=()
+  _GLIDE_MESSAGE_ENDS=()
+  _GLIDE_MESSAGE_ORIGINALS=()
+  _GLIDE_MESSAGE_REPLACEMENTS=()
   GLIDE_LAST_ERROR="$1"
   GLIDE_LAST_HINT=""
   zle -M -- "$GLIDE_LAST_ERROR"
@@ -249,20 +272,79 @@ _glide_parse_output() {
   _GLIDE_HAS_CORRECTION=1
 }
 
-# Invoke Glide and distinguish command, protocol, and correction outcomes.
-_glide_run_check() {
-  local buffer="$1"
-  local check_status
-
+# Clear every observable check result before a fresh invocation or cache replay.
+_glide_clear_check_state() {
   GLIDE_LAST_HINT=""
   GLIDE_LAST_ERROR=""
   _GLIDE_CHECK_OUTPUT=""
   _GLIDE_APPLY64=""
   _GLIDE_DECODED_BUFFER=""
   _GLIDE_HAS_CORRECTION=0
+  _GLIDE_MESSAGE_STARTS=()
+  _GLIDE_MESSAGE_ENDS=()
+  _GLIDE_MESSAGE_ORIGINALS=()
+  _GLIDE_MESSAGE_REPLACEMENTS=()
+}
+
+# Snapshot a completed check, including errors and validated protocol state.
+_glide_cache_check_result() {
+  _GLIDE_CACHE_VALID=1
+  _GLIDE_CACHE_BIN="$GLIDE_BIN"
+  _GLIDE_CACHE_BUFFER="$1"
+  _GLIDE_CACHE_STATUS="$2"
+  _GLIDE_CACHE_OUTPUT="$_GLIDE_CHECK_OUTPUT"
+  _GLIDE_CACHE_APPLY64="$_GLIDE_APPLY64"
+  _GLIDE_CACHE_DECODED_BUFFER="$_GLIDE_DECODED_BUFFER"
+  _GLIDE_CACHE_HAS_CORRECTION="$_GLIDE_HAS_CORRECTION"
+  _GLIDE_CACHE_HINT="$GLIDE_LAST_HINT"
+  _GLIDE_CACHE_ERROR="$GLIDE_LAST_ERROR"
+  _GLIDE_CACHE_MESSAGE_STARTS=("${_GLIDE_MESSAGE_STARTS[@]}")
+  _GLIDE_CACHE_MESSAGE_ENDS=("${_GLIDE_MESSAGE_ENDS[@]}")
+  _GLIDE_CACHE_MESSAGE_ORIGINALS=("${_GLIDE_MESSAGE_ORIGINALS[@]}")
+  _GLIDE_CACHE_MESSAGE_REPLACEMENTS=("${_GLIDE_MESSAGE_REPLACEMENTS[@]}")
+}
+
+# Restore the exact state and return status of a previously completed check.
+_glide_restore_cached_check() {
+  _GLIDE_CHECK_OUTPUT="$_GLIDE_CACHE_OUTPUT"
+  _GLIDE_APPLY64="$_GLIDE_CACHE_APPLY64"
+  _GLIDE_DECODED_BUFFER="$_GLIDE_CACHE_DECODED_BUFFER"
+  _GLIDE_HAS_CORRECTION="$_GLIDE_CACHE_HAS_CORRECTION"
+  _GLIDE_MESSAGE_STARTS=("${_GLIDE_CACHE_MESSAGE_STARTS[@]}")
+  _GLIDE_MESSAGE_ENDS=("${_GLIDE_CACHE_MESSAGE_ENDS[@]}")
+  _GLIDE_MESSAGE_ORIGINALS=("${_GLIDE_CACHE_MESSAGE_ORIGINALS[@]}")
+  _GLIDE_MESSAGE_REPLACEMENTS=("${_GLIDE_CACHE_MESSAGE_REPLACEMENTS[@]}")
+  GLIDE_LAST_HINT="$_GLIDE_CACHE_HINT"
+  GLIDE_LAST_ERROR="$_GLIDE_CACHE_ERROR"
+
+  if [[ -n "$GLIDE_LAST_ERROR" ]]; then
+    zle -M -- "$GLIDE_LAST_ERROR"
+  elif [[ -n "$GLIDE_LAST_HINT" ]]; then
+    zle -M -- "$GLIDE_LAST_HINT"
+  fi
+  return "$_GLIDE_CACHE_STATUS"
+}
+
+# Invoke Glide and distinguish command, protocol, and correction outcomes.
+_glide_run_check() {
+  local buffer="$1"
+  local check_status
+
+  _glide_clear_check_state
   zle -M -- ""
 
-  [[ -z "$buffer" ]] && return 0
+  if (( _GLIDE_CACHE_VALID )) \
+    && [[ "$GLIDE_BIN" == "$_GLIDE_CACHE_BIN" \
+      && "$buffer" == "$_GLIDE_CACHE_BUFFER" ]]; then
+    _glide_restore_cached_check
+    return $?
+  fi
+
+  if [[ -z "$buffer" ]]; then
+    _GLIDE_CACHE_VALID=0
+    return 0
+  fi
+
   _GLIDE_CHECK_OUTPUT="$({
     "$GLIDE_BIN" check --text "$buffer" 2>&1
     check_status=$?
@@ -278,15 +360,18 @@ _glide_run_check() {
     else
       _glide_report_error "Glide check failed (exit $check_status)."
     fi
+    _glide_cache_check_result "$buffer" "$check_status"
     return "$check_status"
   fi
 
   if ! _glide_parse_output "$_GLIDE_CHECK_OUTPUT" "$buffer"; then
+    _glide_cache_check_result "$buffer" 1
     return 1
   fi
   if [[ -n "$GLIDE_LAST_HINT" ]]; then
     zle -M -- "$GLIDE_LAST_HINT"
   fi
+  _glide_cache_check_result "$buffer" 0
 }
 
 # ZLE entry points preserve normal editing and completion behavior on no-op paths.
