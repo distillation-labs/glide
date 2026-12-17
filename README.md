@@ -43,11 +43,11 @@ Glide forwards input and output through a local PTY. When you type `Space`, it c
 
 ### Correction behavior and limits
 
-- Glide considers only the first suggestion returned by macOS `NSSpellChecker`. It accepts that suggestion only when its deterministic Damerau–Levenshtein distance is one or two edits and its capitalization style matches; it does not rank later suggestions or check meaning. The first suggestion can still be wrong.
+- The backend uses the first native proposed correction returned by macOS `NSSpellChecker`, rather than requesting a guesses array. It accepts that correction only when its deterministic Damerau–Levenshtein distance is one or two edits and its capitalization style matches; it does not rank alternative proposals or check meaning. The native correction can still be wrong.
 - Candidates must be at least three characters and contain only ASCII letters or the ASCII apostrophe (`'`), with at least one ASCII letter. Tokens containing other punctuation or digits are skipped; apostrophes are allowed only as part of this ASCII-word token policy. This filter reduces some risky edits; it is not a guarantee that all code-like text is skipped.
 - The PTY wrapper tracks keystrokes, not the child application's internal state. It cannot reliably tell whether the child is in a prompt, editor, code block, or another input mode, and an eligible word in code-like input can be changed.
 - Glide uses the terminal's configured termios erase byte for backspace tracking. Unknown input, escape sequences, paste, and non-ASCII input invalidate live word tracking until Enter starts a new line; input bytes are still forwarded unchanged.
-- Suggestions come from macOS `NSSpellChecker`. There is no backend for another operating system.
+- Corrections come from macOS `NSSpellChecker`. There is no backend for another operating system.
 - When portable-pty reports a numeric child exit code in the range 0–255, Glide propagates it. On Unix, a child terminated by a signal exits with the conventional status 128 plus the signal number. On session errors, Glide performs bounded PTY cleanup and attempts to restore the host terminal; cleanup or restoration failures produce a `glide: ...` diagnostic and exit 1.
 
 For local experiments, set `GLIDE_ALLOW_ANY` to exactly `1` to bypass the executable allowlist:
