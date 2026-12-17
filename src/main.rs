@@ -31,6 +31,20 @@ fn run() -> Result<ExitCode, Error> {
             write_stdout(&report.to_protocol_string())?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Suggest { text } => {
+            let output = spell::SpellEngine::new().suggest_prompt(&text)?;
+            write_stdout(&output)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Complete { prefix, context } => {
+            let engine = spell::SpellEngine::new();
+            let completion = match context {
+                Some(context) => engine.complete_prompt_word_in_context(&prefix, &context)?,
+                None => engine.complete_prompt_word(&prefix)?,
+            };
+            write_stdout(&completion_protocol(completion))?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Exec { program, args } => {
             let status = live_mode::run(program, args)?;
             Ok(exit_code_for_child(status))
@@ -44,6 +58,11 @@ fn write_stdout(output: &str) -> Result<(), Error> {
     stdout.write_all(output.as_bytes())?;
     stdout.flush()?;
     Ok(())
+}
+
+/// Encodes an optional dictionary completion using the CLI output protocol.
+fn completion_protocol(completion: Option<String>) -> String {
+    completion.map_or_else(String::new, |word| format!("COMPLETION {word}\n"))
 }
 
 /// Maps application errors to their process exit status.
@@ -87,11 +106,20 @@ fn report_error(error: &Error) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{exit_code_for_child, exit_code_for_error};
+    use super::{completion_protocol, exit_code_for_child, exit_code_for_error};
     use crate::diagnostics::{Error, UsageError};
     use crate::live_mode::ChildOutcome;
     use std::io;
     use std::process::ExitCode;
+
+    #[test]
+    fn encodes_completion_and_no_completion_protocols() {
+        assert_eq!(
+            completion_protocol(Some(String::from("completion"))),
+            "COMPLETION completion\n"
+        );
+        assert_eq!(completion_protocol(None), "");
+    }
 
     #[test]
     fn maps_usage_and_runtime_errors_to_distinct_exit_codes() {

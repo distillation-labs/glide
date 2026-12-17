@@ -12,6 +12,14 @@ pub(crate) enum UsageError {
     MissingText,
     MissingTextValue,
     DuplicateText,
+    MissingSuggestText,
+    MissingSuggestTextValue,
+    DuplicateSuggestText,
+    MissingPrefix,
+    MissingPrefixValue,
+    MissingContextValue,
+    DuplicateContext,
+    DuplicatePrefix,
     MissingProgram,
     HelpArgumentsNotAllowed,
     InvalidUtf8(&'static str),
@@ -25,6 +33,17 @@ impl fmt::Display for UsageError {
             Self::MissingText => write!(formatter, "usage: glide check --text \"...\""),
             Self::MissingTextValue => write!(formatter, "missing value for --text"),
             Self::DuplicateText => write!(formatter, "--text may only be specified once"),
+            Self::MissingSuggestText => write!(formatter, "usage: glide suggest --text \"...\""),
+            Self::MissingSuggestTextValue => write!(formatter, "missing value for --text"),
+            Self::DuplicateSuggestText => write!(formatter, "--text may only be specified once"),
+            Self::MissingPrefix => write!(
+                formatter,
+                "usage: glide complete --prefix \"...\" [--context \"...\"]"
+            ),
+            Self::MissingPrefixValue => write!(formatter, "missing value for --prefix"),
+            Self::MissingContextValue => write!(formatter, "missing value for --context"),
+            Self::DuplicateContext => write!(formatter, "--context may only be specified once"),
+            Self::DuplicatePrefix => write!(formatter, "--prefix may only be specified once"),
             Self::MissingProgram => {
                 write!(formatter, "usage: glide exec <program> [args...]")
             }
@@ -152,6 +171,36 @@ mod tests {
     use super::Error;
     use std::error::Error as StdError;
     use std::io;
+
+    #[test]
+    fn complete_usage_errors_have_specific_messages() {
+        use super::UsageError;
+
+        assert_eq!(
+            UsageError::MissingPrefix.to_string(),
+            "usage: glide complete --prefix \"...\" [--context \"...\"]"
+        );
+        assert_eq!(
+            UsageError::MissingPrefixValue.to_string(),
+            "missing value for --prefix"
+        );
+        assert_eq!(
+            UsageError::DuplicatePrefix.to_string(),
+            "--prefix may only be specified once"
+        );
+        assert_eq!(
+            UsageError::MissingSuggestText.to_string(),
+            "usage: glide suggest --text \"...\""
+        );
+        assert_eq!(
+            UsageError::MissingSuggestTextValue.to_string(),
+            "missing value for --text"
+        );
+        assert_eq!(
+            UsageError::DuplicateSuggestText.to_string(),
+            "--text may only be specified once"
+        );
+    }
 
     #[test]
     fn operation_errors_keep_their_source() {

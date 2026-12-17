@@ -318,6 +318,25 @@ impl Session {
 
     fn handle_event(&mut self, event: InputEvent) -> Result<(), Error> {
         match event.action {
+            InputAction::Tab => {
+                let tracker = &mut self.tracker;
+                let writer = self
+                    .writer
+                    .as_mut()
+                    .ok_or_else(|| {
+                        Error::operation_message(
+                            "writing to interactive child failed",
+                            String::from("PTY writer is unavailable"),
+                        )
+                    })?
+                    .as_mut();
+                let spell_engine = &self.spell_engine;
+                handle_tab_completion(event.bytes, tracker, writer, |prefix, context| {
+                    spell_engine
+                        .complete_prompt_word_in_context(prefix, context)
+                        .map_err(|error| Error::operation("prompt word completion failed", error))
+                })
+            }
             InputAction::Space => {
                 if let Some((start, end, word)) = self.tracker.current_word() {
                     let suggestion =
@@ -390,6 +409,7 @@ impl Session {
             InputAction::Home => self.tracker.home(),
             InputAction::End => self.tracker.end(),
             InputAction::Ignore => {}
+            InputAction::Tab => self.tracker.invalidate(),
             InputAction::Unknown => self.tracker.invalidate(),
         }
         Ok(())
@@ -783,6 +803,36 @@ fn with_cleanup_errors(
     }
 }
 
+/// Completes the tracked trailing word, or forwards Tab and invalidates tracking.
+fn handle_tab_completion(
+    bytes: Vec<u8>,
+    tracker: &mut LineTracker,
+    writer: &mut dyn Write,
+    complete_prompt_word: impl FnOnce(&str, &str) -> Result<Option<String>, Error>,
+) -> Result<(), Error> {
+    let Some((_, _, prefix, context)) = tracker.current_word_with_context() else {
+        write_and_flush(writer, tracker, &bytes)?;
+        tracker.invalidate();
+        return Ok(());
+    };
+
+    let completion = complete_prompt_word(&prefix, &context)?;
+    let suffix = completion
+        .as_deref()
+        .and_then(|completed| completed.strip_prefix(&prefix))
+        .filter(|suffix| !suffix.is_empty() && suffix.is_ascii());
+    if let Some(suffix) = suffix {
+        write_and_flush(writer, tracker, suffix.as_bytes())?;
+        for ch in suffix.chars() {
+            tracker.insert(ch);
+        }
+    } else {
+        write_and_flush(writer, tracker, &bytes)?;
+        tracker.invalidate();
+    }
+    Ok(())
+}
+
 /// Writes input while invalidating line tracking if the complete write does not succeed.
 fn write_and_flush(
     writer: &mut dyn Write,
@@ -1062,7 +1112,7 @@ fn signal_direct_child(
 
 #[cfg(test)]
 mod tests {
-    use super::{correction_erase_bytes, size_to_pty, write_and_flush};
+    use super::{correction_erase_bytes, handle_tab_completion, size_to_pty, write_and_flush};
     use crate::live_mode::line_state::LineTracker;
     use std::io::{self, Write};
 
@@ -1104,6 +1154,74 @@ mod tests {
 
         assert!(write_and_flush(&mut writer, &mut tracker, b"bc").is_err());
         assert_eq!(writer.written, b"b");
+        assert_eq!(tracker.current_word(), None);
+    }
+
+    #[test]
+    fn tab_completion_passes_context_and_writes_only_suffix() {
+        let mut tracker = LineTracker::default();
+        for ch in "please hel".chars() {
+            tracker.insert(ch);
+        }
+        let mut written = Vec::new();
+
+        handle_tab_completion(
+            b"\t".to_vec(),
+            &mut tracker,
+            &mut written,
+            |prefix, context| {
+                assert_eq!(prefix, "hel");
+                assert_eq!(context, "please ");
+                Ok(Some(String::from("hello")))
+            },
+        )
+        .unwrap();
+
+        assert_eq!(written, b"lo");
+        assert_eq!(tracker.current_word(), Some((7, 12, String::from("hello"))));
+    }
+
+    #[test]
+    fn missing_completion_forwards_original_tab_bytes_and_invalidates_tracking() {
+        let mut tracker = LineTracker::default();
+        for ch in "hel".chars() {
+            tracker.insert(ch);
+        }
+        let mut written = Vec::new();
+
+        handle_tab_completion(
+            b"\x1b[9u".to_vec(),
+            &mut tracker,
+            &mut written,
+            |prefix, context| {
+                assert_eq!(prefix, "hel");
+                assert_eq!(context, "");
+                Ok(None)
+            },
+        )
+        .unwrap();
+
+        assert_eq!(written, b"\x1b[9u");
+        assert_eq!(tracker.current_word(), None);
+    }
+
+    #[test]
+    fn partial_tab_completion_write_invalidates_tracking() {
+        let mut tracker = LineTracker::default();
+        for ch in "hel".chars() {
+            tracker.insert(ch);
+        }
+        let mut writer = PartialFailure {
+            written: Vec::new(),
+        };
+
+        assert!(
+            handle_tab_completion(b"\t".to_vec(), &mut tracker, &mut writer, |_, _| Ok(Some(
+                String::from("hello")
+            )),)
+            .is_err()
+        );
+        assert_eq!(writer.written, b"l");
         assert_eq!(tracker.current_word(), None);
     }
 

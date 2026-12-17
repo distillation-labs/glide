@@ -5,13 +5,20 @@ use std::ffi::OsString;
 use crate::diagnostics::{Error, UsageError};
 
 /// Human-readable command-line and output-protocol reference.
-pub(crate) const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide exec <program> [args...]\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n";
+pub(crate) const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide suggest --text \"...\"\n  glide complete --prefix \"...\" [--context \"...\"]\n  glide exec <program> [args...]\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n\nSUGGEST OUTPUT:\n  Correction protocol when a fix is found; otherwise COMPLETION <full word>\n\nCOMPLETE OUTPUT:\n  COMPLETION <full word>\n";
 
 /// A validated top-level Glide command.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Command {
     Help,
+    Complete {
+        prefix: String,
+        context: Option<String>,
+    },
     Check {
+        text: String,
+    },
+    Suggest {
         text: String,
     },
     Exec {
@@ -39,9 +46,54 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
             }
         }
         "check" => parse_check(args),
+        "complete" => parse_complete(args),
+        "suggest" => parse_suggest(args),
         "exec" => parse_exec(args),
         _ => Err(Error::Usage(UsageError::UnknownCommand(command))),
     }
+}
+
+fn parse_complete(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error> {
+    let mut args = args.into_iter();
+    let mut prefix = None;
+    let mut context = None;
+
+    while let Some(arg) = args.next() {
+        let arg = arg
+            .into_string()
+            .map_err(|_| Error::Usage(UsageError::InvalidUtf8("option flag")))?;
+        match arg.as_str() {
+            "--prefix" => {
+                if prefix.is_some() {
+                    return Err(Error::Usage(UsageError::DuplicatePrefix));
+                }
+                let value = args
+                    .next()
+                    .ok_or_else(|| Error::Usage(UsageError::MissingPrefixValue))?;
+                let value = value
+                    .into_string()
+                    .map_err(|_| Error::Usage(UsageError::InvalidUtf8("prefix")))?;
+                prefix = Some(value);
+            }
+            "--context" => {
+                if context.is_some() {
+                    return Err(Error::Usage(UsageError::DuplicateContext));
+                }
+                let value = args
+                    .next()
+                    .ok_or_else(|| Error::Usage(UsageError::MissingContextValue))?;
+                let value = value
+                    .into_string()
+                    .map_err(|_| Error::Usage(UsageError::InvalidUtf8("context")))?;
+                context = Some(value);
+            }
+            _ => return Err(Error::Usage(UsageError::UnknownArgument(arg))),
+        }
+    }
+
+    prefix
+        .map(|prefix| Command::Complete { prefix, context })
+        .ok_or_else(|| Error::Usage(UsageError::MissingPrefix))
 }
 
 fn parse_check(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error> {
@@ -71,6 +123,35 @@ fn parse_check(args: impl IntoIterator<Item = OsString>) -> Result<Command, Erro
 
     text.map(|text| Command::Check { text })
         .ok_or_else(|| Error::Usage(UsageError::MissingText))
+}
+
+fn parse_suggest(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error> {
+    let mut args = args.into_iter();
+    let mut text = None;
+
+    while let Some(arg) = args.next() {
+        let arg = arg
+            .into_string()
+            .map_err(|_| Error::Usage(UsageError::InvalidUtf8("option flag")))?;
+        match arg.as_str() {
+            "--text" => {
+                if text.is_some() {
+                    return Err(Error::Usage(UsageError::DuplicateSuggestText));
+                }
+                let value = args
+                    .next()
+                    .ok_or_else(|| Error::Usage(UsageError::MissingSuggestTextValue))?;
+                let value = value
+                    .into_string()
+                    .map_err(|_| Error::Usage(UsageError::InvalidUtf8("text value")))?;
+                text = Some(value);
+            }
+            _ => return Err(Error::Usage(UsageError::UnknownArgument(arg))),
+        }
+    }
+
+    text.map(|text| Command::Suggest { text })
+        .ok_or_else(|| Error::Usage(UsageError::MissingSuggestText))
 }
 
 fn parse_exec(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error> {
@@ -112,6 +193,90 @@ mod tests {
                 program: OsString::from("codex"),
                 args: args(&["--model", "fast"])
             }
+        );
+    }
+
+    #[test]
+    fn parses_suggest_text_and_reports_invalid_arguments() {
+        assert_eq!(
+            parse(args(&["suggest", "--text", "earlier line\nreceiv"])).unwrap(),
+            Command::Suggest {
+                text: String::from("earlier line\nreceiv"),
+            }
+        );
+        assert_usage_error(parse(args(&["suggest"])), UsageError::MissingSuggestText);
+        assert_usage_error(
+            parse(args(&["suggest", "--text"])),
+            UsageError::MissingSuggestTextValue,
+        );
+        assert_usage_error(
+            parse(args(&["suggest", "--text", "one", "--text", "two"])),
+            UsageError::DuplicateSuggestText,
+        );
+        assert_usage_error(
+            parse(args(&["suggest", "--unknown"])),
+            UsageError::UnknownArgument(String::from("--unknown")),
+        );
+    }
+
+    #[test]
+    fn parses_complete_prefix_and_optional_context() {
+        assert_eq!(
+            parse(args(&["complete", "--prefix", "Hel"])).unwrap(),
+            Command::Complete {
+                prefix: String::from("Hel"),
+                context: None,
+            }
+        );
+        assert_eq!(
+            parse(args(&[
+                "complete",
+                "--context",
+                "please ",
+                "--prefix",
+                "Hel"
+            ]))
+            .unwrap(),
+            Command::Complete {
+                prefix: String::from("Hel"),
+                context: Some(String::from("please ")),
+            }
+        );
+        assert_eq!(
+            parse(args(&["complete", "--prefix", "Hel", "--context", ""])).unwrap(),
+            Command::Complete {
+                prefix: String::from("Hel"),
+                context: Some(String::new()),
+            }
+        );
+        assert_usage_error(parse(args(&["complete"])), UsageError::MissingPrefix);
+        assert_usage_error(
+            parse(args(&["complete", "--prefix"])),
+            UsageError::MissingPrefixValue,
+        );
+        assert_usage_error(
+            parse(args(&["complete", "--prefix", "one", "--prefix", "two"])),
+            UsageError::DuplicatePrefix,
+        );
+        assert_usage_error(
+            parse(args(&["complete", "--prefix", "Hel", "--context"])),
+            UsageError::MissingContextValue,
+        );
+        assert_usage_error(
+            parse(args(&[
+                "complete",
+                "--prefix",
+                "Hel",
+                "--context",
+                "one",
+                "--context",
+                "two",
+            ])),
+            UsageError::DuplicateContext,
+        );
+        assert_usage_error(
+            parse(args(&["complete", "--unknown"])),
+            UsageError::UnknownArgument(String::from("--unknown")),
         );
     }
 
@@ -170,7 +335,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn rejects_non_utf8_command_names_flags_and_text() {
+    fn rejects_non_utf8_command_names_flags_text_and_context() {
         use std::os::unix::ffi::OsStringExt;
 
         assert_usage_error(
@@ -191,6 +356,32 @@ mod tests {
                 OsString::from_vec(vec![0xff]),
             ]),
             UsageError::InvalidUtf8("text value"),
+        );
+        assert_usage_error(
+            parse(vec![
+                OsString::from("suggest"),
+                OsString::from("--text"),
+                OsString::from_vec(vec![0xff]),
+            ]),
+            UsageError::InvalidUtf8("text value"),
+        );
+        assert_usage_error(
+            parse(vec![
+                OsString::from("complete"),
+                OsString::from("--prefix"),
+                OsString::from_vec(vec![0xff]),
+            ]),
+            UsageError::InvalidUtf8("prefix"),
+        );
+        assert_usage_error(
+            parse(vec![
+                OsString::from("complete"),
+                OsString::from("--prefix"),
+                OsString::from("word"),
+                OsString::from("--context"),
+                OsString::from_vec(vec![0xff]),
+            ]),
+            UsageError::InvalidUtf8("context"),
         );
     }
 
