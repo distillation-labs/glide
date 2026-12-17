@@ -8,6 +8,8 @@ mod correction_policy;
 mod native_backend;
 mod protocol_report;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fmt;
 
@@ -77,21 +79,56 @@ impl From<SpellError> for crate::diagnostics::Error {
 /// Coordinates candidate selection, backend lookup, and correction policy.
 pub(crate) struct SpellEngine<B: SpellBackend = NativeBackend> {
     backend: B,
+    suggestion_cache: RefCell<HashMap<String, Option<String>>>,
 }
 
 impl SpellEngine<NativeBackend> {
     /// Creates an engine backed by the platform spell checker.
     pub(crate) fn new() -> Self {
-        Self {
-            backend: NativeBackend::new(),
-        }
+        Self::from_backend(NativeBackend::new())
     }
 }
 
 impl<B: SpellBackend> SpellEngine<B> {
+    fn from_backend(backend: B) -> Self {
+        Self {
+            backend,
+            suggestion_cache: RefCell::new(HashMap::new()),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn with_backend(backend: B) -> Self {
-        Self { backend }
+        Self::from_backend(backend)
+    }
+
+    /// Returns the cached or newly accepted suggestion for one eligible word.
+    fn accepted_suggestion(&self, word: &str) -> Result<Option<String>, SpellError> {
+        if !is_candidate(word, false) {
+            return Ok(None);
+        }
+
+        if let Some(suggestion) = self.suggestion_cache.borrow().get(word) {
+            return Ok(suggestion.clone());
+        }
+
+        let suggestion = if let Some(suggestion) = self.backend.first_suggestion(word)? {
+            if accept_suggestion(word, &suggestion)? {
+                Some(suggestion)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        const MAX_CACHE_ENTRIES: usize = 64;
+        let mut cache = self.suggestion_cache.borrow_mut();
+        if cache.len() >= MAX_CACHE_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(word.to_owned(), suggestion.clone());
+        Ok(suggestion)
     }
 
     /// Checks the most recent eligible words and returns safe, applicable corrections.
@@ -106,17 +143,15 @@ impl<B: SpellBackend> SpellEngine<B> {
                 ));
             };
 
-            let Some(suggestion) = self.backend.first_suggestion(original)? else {
+            let Some(suggestion) = self.accepted_suggestion(original)? else {
                 continue;
             };
 
-            if accept_suggestion(original, &suggestion)? {
-                corrections.push(Correction {
-                    original: original.to_owned(),
-                    replacement: suggestion,
-                    span,
-                });
-            }
+            corrections.push(Correction {
+                original: original.to_owned(),
+                replacement: suggestion,
+                span,
+            });
         }
 
         let corrected_text = apply_corrections(text, &corrections)?;
@@ -128,19 +163,7 @@ impl<B: SpellBackend> SpellEngine<B> {
 
     /// Checks one complete prompt token using the same policy as full-text checks.
     pub(crate) fn suggest_prompt_word(&self, word: &str) -> Result<Option<String>, SpellError> {
-        if !is_candidate(word, false) {
-            return Ok(None);
-        }
-
-        let Some(suggestion) = self.backend.first_suggestion(word)? else {
-            return Ok(None);
-        };
-
-        if accept_suggestion(word, &suggestion)? {
-            Ok(Some(suggestion))
-        } else {
-            Ok(None)
-        }
+        self.accepted_suggestion(word)
     }
 }
 
@@ -246,6 +269,65 @@ mod tests {
 
         assert!(report.corrections.is_empty());
         assert_eq!(engine.backend.calls.borrow().as_slice(), ["teh"]);
+    }
+
+    #[test]
+    fn caches_accepted_and_rejected_corrections_across_entry_points() {
+        let backend = FakeBackend::new([
+            Ok(Some("the".to_owned())),
+            Ok(Some("definitely".to_owned())),
+        ]);
+        let engine = SpellEngine::with_backend(backend);
+
+        assert_eq!(
+            engine.suggest_prompt_word("teh").expect("valid candidate"),
+            Some("the".into())
+        );
+        assert_eq!(
+            engine
+                .check("teh")
+                .expect("cached candidate")
+                .corrections
+                .len(),
+            1
+        );
+        assert_eq!(
+            engine
+                .suggest_prompt_word("seperate")
+                .expect("valid candidate"),
+            None
+        );
+        assert!(engine
+            .check("seperate")
+            .expect("cached rejected candidate")
+            .corrections
+            .is_empty());
+
+        assert_eq!(
+            engine.backend.calls.borrow().as_slice(),
+            ["teh", "seperate"]
+        );
+    }
+
+    #[test]
+    fn backend_errors_are_retried_and_not_cached() {
+        let backend = FakeBackend::new([
+            Err(SpellError::InvalidNativeResult("dictionary unavailable")),
+            Ok(Some("the".to_owned())),
+        ]);
+        let engine = SpellEngine::with_backend(backend);
+
+        assert_eq!(
+            engine.check("teh"),
+            Err(SpellError::InvalidNativeResult("dictionary unavailable"))
+        );
+        assert_eq!(
+            engine
+                .suggest_prompt_word("teh")
+                .expect("backend retry succeeds"),
+            Some("the".into())
+        );
+        assert_eq!(engine.backend.calls.borrow().as_slice(), ["teh", "teh"]);
     }
 
     #[test]
