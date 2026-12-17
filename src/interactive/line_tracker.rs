@@ -106,18 +106,11 @@ impl LineTracker {
             return None;
         }
 
-        Some((
-            start,
-            self.cursor,
-            token.iter().collect::<String>(),
-        ))
+        Some((start, self.cursor, token.iter().collect::<String>()))
     }
 
     pub(super) fn replace_range(&mut self, start: usize, end: usize, replacement: &str) {
-        if self.trust != Trust::Known
-            || start > end
-            || end > self.chars.len()
-            || end != self.cursor
+        if self.trust != Trust::Known || start > end || end > self.chars.len() || end != self.cursor
         {
             self.invalidate();
             return;
@@ -131,7 +124,7 @@ impl LineTracker {
 
 #[cfg(test)]
 mod tests {
-    use super::LineTracker;
+    use super::{LineTracker, Trust};
 
     #[test]
     fn tracks_scalar_boundaries_for_multibyte_text() {
@@ -177,7 +170,7 @@ mod tests {
         tracker.delete();
         tracker.end();
         tracker.backspace();
-        assert_eq!(tracker.chars, vec!['b', 'c']);
+        assert_eq!(tracker.chars, vec!['b']);
         assert_eq!(tracker.cursor, 1);
         tracker.reset();
         assert!(tracker.chars.is_empty());
@@ -196,10 +189,7 @@ mod tests {
         tracker.invalidate();
         tracker.reset();
         tracker.insert('w');
-        assert_eq!(
-            tracker.current_word(),
-            Some((0, 1, String::from("w")))
-        );
+        assert_eq!(tracker.current_word(), Some((0, 1, String::from("w"))));
     }
 
     #[test]
