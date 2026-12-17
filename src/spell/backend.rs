@@ -64,7 +64,9 @@ mod platform {
     impl SpellBackend for NativeBackend {
         fn first_suggestion(&self, word: &str) -> Result<Option<String>, SpellError> {
             let native_word = NSString::from_str(word);
-            let misspelled = self.checker.checkSpellingOfString_startingAt(&native_word, 0);
+            let misspelled = self
+                .checker
+                .checkSpellingOfString_startingAt(&native_word, 0);
 
             if !validate_native_range(
                 misspelled.location,
@@ -75,17 +77,21 @@ mod platform {
                 return Ok(None);
             }
 
-            let guesses = self.checker.guessesForWordRange_inString_language_inSpellDocumentWithTag(
-                NSRange::new(misspelled.location, misspelled.length),
-                &native_word,
-                None,
-                self.document_tag,
-            );
+            let guesses = self
+                .checker
+                .guessesForWordRange_inString_language_inSpellDocumentWithTag(
+                    NSRange::new(misspelled.location, misspelled.length),
+                    &native_word,
+                    None,
+                    self.document_tag,
+                );
             let Some(guesses) = guesses else {
                 return Ok(None);
             };
             let count = guesses.len();
-            let first = guesses.firstObject().map(|suggestion| suggestion.to_string());
+            let first = guesses
+                .firstObject()
+                .map(|suggestion| suggestion.to_string());
             super::first_guess(count, first)
         }
     }
@@ -95,7 +101,6 @@ mod platform {
             self.checker.closeSpellDocumentWithTag(self.document_tag);
         }
     }
-
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -137,7 +142,10 @@ mod tests {
 
     #[test]
     fn validates_a_full_native_word_range_without_nsrange_end_overflow() {
-        assert_eq!(validate_native_range(0, 3, 3, isize::MAX as usize), Ok(true));
+        assert_eq!(
+            validate_native_range(0, 3, 3, isize::MAX as usize),
+            Ok(true)
+        );
         assert_eq!(
             validate_native_range(1, 3, 3, isize::MAX as usize),
             Err(SpellError::InvalidNativeRange {
@@ -165,6 +173,9 @@ mod tests {
                 "nonempty suggestion array has no first object"
             ))
         );
-        assert_eq!(first_guess(1, Some("the".to_owned())), Ok(Some("the".to_owned())));
+        assert_eq!(
+            first_guess(1, Some("the".to_owned())),
+            Ok(Some("the".to_owned()))
+        );
     }
 }
