@@ -22,6 +22,7 @@ const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_millis(300);
 const OUTPUT_JOIN_TIMEOUT: Duration = Duration::from_millis(300);
 const CHILD_SIGNAL_GRACE: Duration = Duration::from_millis(150);
 const CHILD_KILL_GRACE: Duration = Duration::from_millis(300);
+const PROCESS_SCOPE_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Runs one PTY-backed child while forwarding terminal input and output.
 pub(super) fn run(program: OsString, args: Vec<OsString>) -> Result<ChildOutcome, Error> {
@@ -211,13 +212,12 @@ impl Session {
     }
 
     fn event_loop(&mut self) -> Result<ChildOutcome, Error> {
+        let mut last_scope_refresh = None;
         loop {
             if let Some(signal) = termination_signals::take_pending_signal() {
                 return Err(termination_signals::termination_error(signal));
             }
-            self.process_scope.refresh().map_err(|error| {
-                Error::operation("failed to refresh interactive descendants", error)
-            })?;
+            self.refresh_process_scope_if_due(&mut last_scope_refresh)?;
             match input_parser::poll_input()? {
                 InputPoll::Bytes(bytes) => {
                     for byte in bytes {
@@ -245,9 +245,6 @@ impl Session {
             if let Some(signal) = termination_signals::take_pending_signal() {
                 return Err(termination_signals::termination_error(signal));
             }
-            self.process_scope.refresh().map_err(|error| {
-                Error::operation("failed to refresh interactive descendants", error)
-            })?;
             self.resize_if_needed()?;
             if let Some(outcome) = self.poll_child()? {
                 self.child_reaped = true;
@@ -255,6 +252,21 @@ impl Session {
             }
             self.check_output_thread()?;
         }
+    }
+
+    fn refresh_process_scope_if_due(
+        &mut self,
+        last_refresh: &mut Option<Instant>,
+    ) -> Result<(), Error> {
+        if last_refresh.is_some_and(|refresh| refresh.elapsed() < PROCESS_SCOPE_REFRESH_INTERVAL) {
+            return Ok(());
+        }
+
+        self.process_scope.refresh().map_err(|error| {
+            Error::operation("failed to refresh interactive descendants", error)
+        })?;
+        *last_refresh = Some(Instant::now());
+        Ok(())
     }
 
     fn check_output_thread(&mut self) -> Result<(), Error> {
