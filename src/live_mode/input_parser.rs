@@ -104,14 +104,14 @@ impl InputParser {
                             kind: ControlStringKind::Osc,
                             escaped: false,
                         };
-                        vec![event(bytes, InputAction::Unknown)]
+                        vec![event(bytes, InputAction::Ignore)]
                     }
                     b'P' | b'_' | b'^' => {
                         self.state = ParserState::ControlString {
                             kind: ControlStringKind::Other,
                             escaped: false,
                         };
-                        vec![event(bytes, InputAction::Unknown)]
+                        vec![event(bytes, InputAction::Ignore)]
                     }
                     _ => {
                         self.state = ParserState::Ground;
@@ -151,7 +151,7 @@ impl InputParser {
                         b"\x1b[H" => InputAction::Home,
                         b"\x1b[F" => InputAction::End,
                         seq if is_terminal_response(seq) => InputAction::Ignore,
-                        _ => InputAction::Unknown,
+                        seq => kitty_plain_key(seq).unwrap_or(InputAction::Unknown),
                     };
                     vec![event(bytes, action)]
                 } else if bytes.len() >= ESCAPE_LIMIT {
@@ -214,7 +214,7 @@ impl InputParser {
                         escaped: byte == 0x1b,
                     }
                 };
-                vec![event(vec![byte], InputAction::Unknown)]
+                vec![event(vec![byte], InputAction::Ignore)]
             }
             ParserState::Paste { mut pending } => {
                 const END: &[u8] = b"\x1b[201~";
@@ -351,7 +351,39 @@ fn is_terminal_response(bytes: &[u8]) -> bool {
         }
         b'R' => params.split(|byte| *byte == b';').count() == 2 && digits_and_semicolons(params),
         b'I' | b'O' => params.is_empty(),
+        b'y' => params.last() == Some(&b'$'),
+        b't' => digits_and_semicolons(params) && params.contains(&b';'),
+        b'm' => params.first() == Some(&b'>') && digits_and_semicolons(&params[1..]),
         _ => false,
+    }
+}
+
+/// Decodes a kitty-protocol key event for one unmodified printable key, such
+/// as `ESC[116u` for `t`. Modified, release, and special keys return `None`
+/// and stay conservatively unknown.
+fn kitty_plain_key(bytes: &[u8]) -> Option<InputAction> {
+    let rest = bytes.strip_prefix(b"\x1b[")?;
+    let (last, params) = rest.split_last()?;
+    if *last != b'u' {
+        return None;
+    }
+    let mut fields = params.split(|byte| *byte == b';');
+    let code_field = fields.next()?;
+    if code_field.is_empty() || !code_field.iter().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if let Some(modifier_field) = fields.next() {
+        if fields.next().is_some() || modifier_field != b"1" {
+            return None;
+        }
+    }
+    let value: u32 = std::str::from_utf8(code_field).ok()?.parse().ok()?;
+    match value {
+        32 => Some(InputAction::Space),
+        13 => Some(InputAction::Enter),
+        127 => Some(InputAction::Backspace),
+        33..=126 => Some(InputAction::Insert(char::from_u32(value)?)),
+        _ => None,
     }
 }
 
@@ -502,6 +534,34 @@ mod tests {
 
         let (_, actions) = parse(b"\x1b[116;5u\x1b[1;2R");
         assert_eq!(actions, vec![InputAction::Unknown, InputAction::Ignore]);
+
+        let bytes = b"\x1b[?2026;2$y\x1b[8;40;160t\x1b[>4;1m\x1b]11;rgb:0000/0000/0000\x07k";
+        let (forwarded, actions) = parse(bytes);
+        assert_eq!(forwarded, bytes);
+        assert!(actions[..actions.len() - 1]
+            .iter()
+            .all(|action| *action == InputAction::Ignore));
+        assert_eq!(actions.last(), Some(&InputAction::Insert('k')));
+    }
+
+    #[test]
+    fn decodes_unmodified_kitty_key_events() {
+        let bytes = b"\x1b[116u\x1b[32u\x1b[13u\x1b[127u\x1b[65;1u";
+        let (forwarded, actions) = parse(bytes);
+        assert_eq!(forwarded, bytes);
+        assert_eq!(
+            actions,
+            vec![
+                InputAction::Insert('t'),
+                InputAction::Space,
+                InputAction::Enter,
+                InputAction::Backspace,
+                InputAction::Insert('A'),
+            ]
+        );
+
+        let (_, actions) = parse(b"\x1b[116;5u\x1b[116;1:3u");
+        assert_eq!(actions, vec![InputAction::Unknown, InputAction::Unknown]);
     }
 
     #[test]
@@ -509,9 +569,11 @@ mod tests {
         let bytes = b"\x1bOA\x1b]title\x07\x1bPdata\x1b\\\x1b_payload\x1b\\\x1b^data\x1b\\\x1b[200~paste\x1b[201~z";
         let (forwarded, actions) = parse(bytes);
         assert_eq!(forwarded, bytes);
-        assert!(actions[..actions.len() - 1]
-            .iter()
-            .all(|action| *action == InputAction::Unknown));
+        // SS3 and bracketed paste stay unknown; control strings are terminal
+        // responses or queries and never invalidate tracked input.
+        assert_eq!(actions[0], InputAction::Unknown);
+        assert!(actions.contains(&InputAction::Ignore));
+        assert!(actions.contains(&InputAction::Unknown));
         assert_eq!(actions.last(), Some(&InputAction::Insert('z')));
     }
 
