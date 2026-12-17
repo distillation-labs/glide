@@ -2,10 +2,14 @@ use std::ffi::OsString;
 
 use crate::error::{Error, UsageError};
 
+pub(crate) const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide exec <codex|claude|gemini> [args...]\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n";
+
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Command {
     Help,
-    Check { text: String },
+    Check {
+        text: String,
+    },
     Exec {
         program: OsString,
         args: Vec<OsString>,
@@ -22,7 +26,13 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
         .map_err(|_| Error::Usage(UsageError::InvalidUtf8("command name")))?;
 
     match command.as_str() {
-        "help" | "--help" | "-h" => Ok(Command::Help),
+        "help" | "--help" | "-h" => {
+            if args.next().is_some() {
+                Err(Error::Usage(UsageError::HelpArgumentsNotAllowed))
+            } else {
+                Ok(Command::Help)
+            }
+        }
         "check" => parse_check(args),
         "exec" => parse_exec(args),
         _ => Err(Error::Usage(UsageError::UnknownCommand(command))),
@@ -109,7 +119,12 @@ mod tests {
             let program = OsString::from_vec(vec![b'p', 0x80]);
             let argument = OsString::from_vec(vec![b'a', 0xff]);
             assert_eq!(
-                parse(vec![OsString::from("exec"), program.clone(), argument.clone()]).unwrap(),
+                parse(vec![
+                    OsString::from("exec"),
+                    program.clone(),
+                    argument.clone()
+                ])
+                .unwrap(),
                 Command::Exec {
                     program,
                     args: vec![argument],
@@ -147,7 +162,7 @@ mod tests {
         assert_usage_error(
             parse(vec![
                 OsString::from("check"),
-                OsString::from_vec(vec![0xff])
+                OsString::from_vec(vec![0xff]),
             ]),
             UsageError::InvalidUtf8("option flag"),
         );
@@ -155,7 +170,7 @@ mod tests {
             parse(vec![
                 OsString::from("check"),
                 OsString::from("--text"),
-                OsString::from_vec(vec![0xff])
+                OsString::from_vec(vec![0xff]),
             ]),
             UsageError::InvalidUtf8("text value"),
         );
@@ -165,6 +180,17 @@ mod tests {
     fn accepts_each_help_form() {
         for values in [&[][..], &["help"], &["--help"], &["-h"]] {
             assert_eq!(parse(args(values)).unwrap(), Command::Help);
+        }
+    }
+
+    #[test]
+    fn rejects_help_commands_with_trailing_arguments() {
+        for values in [
+            &["help", "extra"][..],
+            &["--help", "--unknown"],
+            &["-h", "extra"],
+        ] {
+            assert_usage_error(parse(args(values)), UsageError::HelpArgumentsNotAllowed);
         }
     }
 }
