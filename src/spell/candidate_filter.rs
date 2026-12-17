@@ -38,27 +38,66 @@ const SKIP_COMMANDS: &[&str] = &[
 
 /// Returns spans for at most `max_words` eligible tokens nearest the end of `text`.
 pub(super) fn recent_word_spans(text: &str, max_words: usize) -> Vec<TextSpan> {
+    if max_words == 0 {
+        return Vec::new();
+    }
+
     let mut spans = Vec::new();
-    let mut token_start = None;
-    let mut token_index = 0usize;
+    let mut token_end = text.len();
+    let mut deferred_command = None;
 
-    for (offset, character) in text.char_indices() {
-        if character.is_whitespace() {
-            if let Some(start) = token_start.take() {
-                push_token(text, start..offset, token_index, &mut spans);
-                token_index += 1;
+    while token_end > 0 {
+        while token_end > 0 {
+            let (offset, character) = text[..token_end]
+                .char_indices()
+                .next_back()
+                .expect("nonempty UTF-8 suffix");
+            if !character.is_whitespace() {
+                token_end = offset + character.len_utf8();
+                break;
             }
-        } else if token_start.is_none() {
-            token_start = Some(offset);
+            token_end = offset;
         }
+        if token_end == 0 {
+            break;
+        }
+
+        let mut token_start = token_end;
+        while token_start > 0 {
+            let (offset, character) = text[..token_start]
+                .char_indices()
+                .next_back()
+                .expect("nonempty UTF-8 prefix");
+            if character.is_whitespace() {
+                break;
+            }
+            token_start = offset;
+        }
+
+        if let Some(command) = deferred_command.take() {
+            spans.push(command);
+            if spans.len() >= max_words {
+                break;
+            }
+        }
+
+        let range = token_start..token_end;
+        if let Some(token) = text.get(range.clone()) {
+            if is_candidate(token, false) {
+                if SKIP_COMMANDS.contains(&token) {
+                    deferred_command = Some(TextSpan { range });
+                } else {
+                    spans.push(TextSpan { range });
+                    if spans.len() >= max_words {
+                        break;
+                    }
+                }
+            }
+        }
+        token_end = token_start;
     }
 
-    if let Some(start) = token_start {
-        push_token(text, start..text.len(), token_index, &mut spans);
-    }
-
-    let first_kept = spans.len().saturating_sub(max_words);
-    spans.drain(..first_kept);
+    spans.reverse();
     spans
 }
 
@@ -67,19 +106,6 @@ pub(super) fn is_candidate(token: &str, is_first_token: bool) -> bool {
     (3..=MAX_WORD_BYTES).contains(&token.len())
         && (!is_first_token || !SKIP_COMMANDS.contains(&token))
         && is_ascii_word(token)
-}
-
-fn push_token(
-    text: &str,
-    range: std::ops::Range<usize>,
-    token_index: usize,
-    spans: &mut Vec<TextSpan>,
-) {
-    if let Some(token) = text.get(range.clone()) {
-        if is_candidate(token, token_index == 0) {
-            spans.push(TextSpan { range });
-        }
-    }
 }
 
 #[cfg(test)]
@@ -141,6 +167,34 @@ mod tests {
                 assert!(text.get(span.range.clone()).is_some());
             }
         }
+    }
+
+    #[test]
+    fn returns_the_last_eligible_tokens_in_source_order() {
+        let text = format!(
+            "ignored {} one two three/four five six seven eight",
+            "x".repeat(10_000)
+        );
+        let spans = recent_word_spans(&text, 4);
+
+        assert_eq!(
+            spans
+                .iter()
+                .filter_map(|span| text.get(span.range.clone()))
+                .collect::<Vec<_>>(),
+            ["five", "six", "seven", "eight"]
+        );
+    }
+
+    #[test]
+    fn only_skips_a_command_when_it_is_the_first_complete_token() {
+        assert_eq!(
+            words("git one two three four"),
+            ["one", "two", "three", "four"]
+        );
+        assert_eq!(words("x/git cargo word"), ["cargo", "word"]);
+        assert_eq!(recent_word_spans("git", 4).len(), 0);
+        assert_eq!(recent_word_spans("git", 0).len(), 0);
     }
 
     #[test]
