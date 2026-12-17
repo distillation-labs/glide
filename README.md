@@ -18,13 +18,15 @@ there is no extra repo to maintain:
 
 ```bash
 brew tap distillation-labs/tools https://github.com/distillation-labs/glide.git
-brew install glide
+brew trust distillation-labs/tools
+brew install distillation-labs/tools/glide
 ```
 
-Update it later with this command:
+Use the full name when you install and update. An unrelated app also
+answers to the short name `glide` in Homebrew. Update later with:
 
 ```bash
-brew upgrade glide
+brew upgrade distillation-labs/tools/glide
 ```
 
 ## Use it
@@ -140,7 +142,7 @@ for the terminal session, and `src/spell/` for spelling and output.
 2. Commit, then push a `vX.Y.Z` tag. Automation tests the code, builds
    the app for Intel and Apple silicon Macs, and publishes the release.
 3. Update `tag:` in `Formula/glide.rb` to the new version, then push
-   `main`. Users then update with `brew upgrade glide`.
+   `main`. Users then update with `brew upgrade distillation-labs/tools/glide`.
 
 ## License
 
