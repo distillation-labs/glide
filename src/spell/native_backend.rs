@@ -47,6 +47,8 @@ fn first_guess(count: usize, first: Option<String>) -> Result<Option<String>, Sp
 
 #[cfg(target_os = "macos")]
 mod platform {
+    use std::cell::OnceCell;
+
     use objc2::rc::Retained;
     use objc2_app_kit::NSSpellChecker;
     use objc2_foundation::{NSInteger, NSRange, NSString, NSUInteger};
@@ -56,15 +58,13 @@ mod platform {
     #[allow(non_upper_case_globals)]
     const NSNotFound: NSInteger = NSInteger::MAX;
 
-    /// macOS spell-check backend owning its shared checker document tag.
-    pub(crate) struct NativeBackend {
+    struct NativeResources {
         checker: Retained<NSSpellChecker>,
         document_tag: NSInteger,
     }
 
-    impl NativeBackend {
-        /// Registers a document with the shared native checker.
-        pub(crate) fn new() -> Self {
+    impl NativeResources {
+        fn new() -> Self {
             Self {
                 checker: NSSpellChecker::sharedSpellChecker(),
                 document_tag: NSSpellChecker::uniqueSpellDocumentTag(),
@@ -72,10 +72,25 @@ mod platform {
         }
     }
 
+    /// macOS spell-check backend with lazily initialized shared checker resources.
+    pub(crate) struct NativeBackend {
+        resources: OnceCell<NativeResources>,
+    }
+
+    impl NativeBackend {
+        /// Defers native checker and document registration until the first query.
+        pub(crate) fn new() -> Self {
+            Self {
+                resources: OnceCell::new(),
+            }
+        }
+    }
+
     impl SpellBackend for NativeBackend {
         fn first_suggestion(&self, word: &str) -> Result<Option<String>, SpellError> {
+            let resources = self.resources.get_or_init(NativeResources::new);
             let native_word = NSString::from_str(word);
-            let misspelled = self
+            let misspelled = resources
                 .checker
                 .checkSpellingOfString_startingAt(&native_word, 0);
 
@@ -88,13 +103,13 @@ mod platform {
                 return Ok(None);
             }
 
-            let guesses = self
+            let guesses = resources
                 .checker
                 .guessesForWordRange_inString_language_inSpellDocumentWithTag(
                     NSRange::new(misspelled.location, misspelled.length),
                     &native_word,
                     None,
-                    self.document_tag,
+                    resources.document_tag,
                 );
             let Some(guesses) = guesses else {
                 return Ok(None);
@@ -109,7 +124,11 @@ mod platform {
 
     impl Drop for NativeBackend {
         fn drop(&mut self) {
-            self.checker.closeSpellDocumentWithTag(self.document_tag);
+            if let Some(resources) = self.resources.get() {
+                resources
+                    .checker
+                    .closeSpellDocumentWithTag(resources.document_tag);
+            }
         }
     }
 }
