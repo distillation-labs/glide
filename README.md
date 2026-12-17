@@ -16,7 +16,7 @@ macOS.
 Install it with Homebrew:
 
 ```bash
-brew install distillation-labs/tap/glide
+brew install distillation-labs/tools/glide
 ```
 
 Update it later with this command:
