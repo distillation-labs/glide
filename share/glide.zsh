@@ -1,3 +1,5 @@
+# Glide zsh integration: validates check output before suggesting or applying buffer edits.
+
 typeset -g GLIDE_BIN="${GLIDE_BIN:-glide}"
 typeset -g GLIDE_LAST_HINT=""
 typeset -g GLIDE_LAST_ERROR=""
@@ -5,7 +7,12 @@ typeset -g _GLIDE_CHECK_OUTPUT=""
 typeset -g _GLIDE_APPLY64=""
 typeset -g _GLIDE_DECODED_BUFFER=""
 typeset -g _GLIDE_HAS_CORRECTION=0
+typeset -ga _GLIDE_MESSAGE_STARTS=()
+typeset -ga _GLIDE_MESSAGE_ENDS=()
+typeset -ga _GLIDE_MESSAGE_ORIGINALS=()
+typeset -ga _GLIDE_MESSAGE_REPLACEMENTS=()
 
+# Report shell-consumer errors without mutating the editable buffer.
 _glide_report_error() {
   GLIDE_LAST_ERROR="$1"
   GLIDE_LAST_HINT=""
@@ -13,11 +20,15 @@ _glide_report_error() {
   return 1
 }
 
+# Decode and canonicalize the authoritative APPLY64 payload.
 _glide_decode_apply64() {
   local payload="$1"
   local decoded_with_sentinel
+  local reencoded_with_sentinel
   local decode_status
+  local encode_status
 
+  setopt localoptions pipefail
   if [[ "$OSTYPE" == darwin* ]]; then
     decoded_with_sentinel="$({
       /usr/bin/base64 -D <<< "$payload"
@@ -41,11 +52,109 @@ _glide_decode_apply64() {
     return 1
   fi
 
+  reencoded_with_sentinel="$({
+    printf '%s' "$decoded_with_sentinel" | command base64 | command tr -d '\n'
+    encode_status=$?
+    printf '\034'
+    exit "$encode_status"
+  })"
+  encode_status=$?
+  reencoded_with_sentinel="${reencoded_with_sentinel%$'\034'}"
+  if (( encode_status != 0 )); then
+    _glide_report_error "Glide protocol error: APPLY64 could not be verified."
+    return 1
+  fi
+  if [[ "$reencoded_with_sentinel" != "$payload" ]]; then
+    _glide_report_error "Glide protocol error: APPLY64 contains unsupported bytes."
+    return 1
+  fi
+
   _GLIDE_DECODED_BUFFER="$decoded_with_sentinel"
 }
 
+# Compare decimal offsets without relying on shell integer overflow behavior.
+_glide_offset_within_buffer() {
+  local offset="$1"
+  local byte_length="$2"
+
+  [[ "$offset" == 0 || "$offset" != 0* ]] || return 1
+  if (( ${#offset} < ${#byte_length} )); then
+    return 0
+  fi
+  if (( ${#offset} > ${#byte_length} )); then
+    return 1
+  fi
+  [[ "$offset" == "$byte_length" || "$offset" < "$byte_length" ]]
+}
+
+# Verify all MESSAGE ranges, then reconstruct and compare the corrected buffer.
+_glide_validate_corrections() {
+  setopt localoptions nomultibyte
+  unsetopt ksharrays
+
+  local original_buffer="$1"
+  local decoded_buffer="$2"
+  local corrected_buffer="$original_buffer"
+  local byte_length=${#original_buffer}
+  local start
+  local end
+  local previous_end=0
+  local segment
+  local prefix
+  local suffix
+  local corrected_length
+  local -i index
+  local message_count=${#_GLIDE_MESSAGE_STARTS}
+
+  for (( index = 1; index <= message_count; index++ )); do
+    start="${_GLIDE_MESSAGE_STARTS[index]}"
+    end="${_GLIDE_MESSAGE_ENDS[index]}"
+    if ! _glide_offset_within_buffer "$start" "$byte_length" \
+      || ! _glide_offset_within_buffer "$end" "$byte_length"; then
+      _glide_report_error "Glide protocol error: MESSAGE offset is outside the input buffer."
+      return 1
+    fi
+    if (( start >= end || (index > 1 && start < previous_end) )); then
+      _glide_report_error "Glide protocol error: MESSAGE offsets overlap or are out of order."
+      return 1
+    fi
+    segment="${original_buffer[$((start + 1)),$end]}"
+    if [[ "$segment" != "${_GLIDE_MESSAGE_ORIGINALS[index]}" ]]; then
+      _glide_report_error "Glide protocol error: MESSAGE original does not match the input buffer."
+      return 1
+    fi
+    previous_end="$end"
+  done
+
+  for (( index = message_count; index >= 1; index-- )); do
+    start="${_GLIDE_MESSAGE_STARTS[index]}"
+    end="${_GLIDE_MESSAGE_ENDS[index]}"
+    prefix=""
+    suffix=""
+    if (( start > 0 )); then
+      prefix="${corrected_buffer[1,$start]}"
+    fi
+    corrected_length=${#corrected_buffer}
+    if (( end < corrected_length )); then
+      suffix="${corrected_buffer[$((end + 1)),$corrected_length]}"
+    fi
+    corrected_buffer="${prefix}${_GLIDE_MESSAGE_REPLACEMENTS[index]}${suffix}"
+  done
+
+  if [[ "$corrected_buffer" != "$decoded_buffer" ]]; then
+    _glide_report_error "Glide protocol error: APPLY64 does not match the MESSAGE corrections."
+    return 1
+  fi
+  return 0
+}
+
+# Parse the complete correction protocol and populate state only after validation.
 _glide_parse_output() {
+  setopt localoptions nomultibyte
+  unsetopt ksharrays
+
   local output="$1"
+  local original_buffer="$2"
   local line
   local phase=0
   local message_count=0
@@ -58,8 +167,14 @@ _glide_parse_output() {
   _GLIDE_APPLY64=""
   _GLIDE_DECODED_BUFFER=""
   _GLIDE_HAS_CORRECTION=0
+  _GLIDE_MESSAGE_STARTS=()
+  _GLIDE_MESSAGE_ENDS=()
+  _GLIDE_MESSAGE_ORIGINALS=()
+  _GLIDE_MESSAGE_REPLACEMENTS=()
   GLIDE_LAST_HINT=""
   GLIDE_LAST_ERROR=""
+
+  [[ -z "$output" ]] && return 0
 
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
@@ -72,6 +187,10 @@ _glide_parse_output() {
           return 1
         fi
         hints+=("${match[1]} -> ${match[2]}")
+        _GLIDE_MESSAGE_ORIGINALS+=("${match[1]}")
+        _GLIDE_MESSAGE_REPLACEMENTS+=("${match[2]}")
+        _GLIDE_MESSAGE_STARTS+=("${match[3]}")
+        _GLIDE_MESSAGE_ENDS+=("${match[4]}")
         (( ++message_count ))
         ;;
       APPLY64\ *)
@@ -84,7 +203,7 @@ _glide_parse_output() {
           return 1
         fi
         _GLIDE_APPLY64="${line#APPLY64 }"
-        if ! [[ "$_GLIDE_APPLY64" =~ $base64_re ]]; then
+        if [[ -z "$_GLIDE_APPLY64" ]] || ! [[ "$_GLIDE_APPLY64" =~ $base64_re ]]; then
           _glide_report_error "Glide protocol error: invalid APPLY64 payload."
           return 1
         fi
@@ -111,7 +230,8 @@ _glide_parse_output() {
   done <<< "$output"
 
   if (( message_count == 0 && apply_count == 0 && apply64_count == 0 )); then
-    return 0
+    _glide_report_error "Glide protocol error: nonempty output contains no records."
+    return 1
   fi
   if (( message_count == 0 || apply_count != 1 || apply64_count != 1 )); then
     _glide_report_error "Glide protocol error: incomplete correction records."
@@ -120,11 +240,16 @@ _glide_parse_output() {
   if ! _glide_decode_apply64 "$_GLIDE_APPLY64"; then
     return 1
   fi
+  if ! _glide_validate_corrections "$original_buffer" "$_GLIDE_DECODED_BUFFER"; then
+    _GLIDE_DECODED_BUFFER=""
+    return 1
+  fi
 
   GLIDE_LAST_HINT="${(j:, :)hints}"
   _GLIDE_HAS_CORRECTION=1
 }
 
+# Invoke Glide and distinguish command, protocol, and correction outcomes.
 _glide_run_check() {
   local buffer="$1"
   local check_status
@@ -156,7 +281,7 @@ _glide_run_check() {
     return "$check_status"
   fi
 
-  if ! _glide_parse_output "$_GLIDE_CHECK_OUTPUT"; then
+  if ! _glide_parse_output "$_GLIDE_CHECK_OUTPUT" "$buffer"; then
     return 1
   fi
   if [[ -n "$GLIDE_LAST_HINT" ]]; then
@@ -164,6 +289,7 @@ _glide_run_check() {
   fi
 }
 
+# ZLE entry points preserve normal editing and completion behavior on no-op paths.
 _glide_space() {
   zle self-insert || return $?
   _glide_run_check "$BUFFER"
