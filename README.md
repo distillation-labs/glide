@@ -46,9 +46,9 @@ The program can be a command on `PATH` or an executable path, followed by any ar
 
 ### Correction behavior and limits
 
-- The backend uses the first native proposed correction returned by macOS `NSSpellChecker`, rather than requesting a guesses array. It accepts that correction only when its deterministic Damerau–Levenshtein distance is one or two edits and its capitalization style matches; it does not rank alternative proposals or check meaning. The native correction can still be wrong.
-- Candidates must be at least three characters and contain only ASCII letters or the ASCII apostrophe (`'`), with at least one ASCII letter. Tokens containing other punctuation or digits are skipped; apostrophes are allowed only as part of this ASCII-word token policy. This filter reduces some risky edits; it is not a guarantee that all code-like text is skipped.
-- The PTY wrapper tracks keystrokes, not the child application's internal state. It cannot reliably tell whether the child is in a prompt, editor, code block, or another input mode, and an eligible word in code-like input can be changed.
+- A bounded, exact lookup corrects common coding-prompt typos before native lookup, including fast typo candidates that may be missing from the system dictionary. Other native candidates use the first proposed correction returned by macOS `NSSpellChecker`, rather than requesting a guesses array. Glide accepts a proposal only when its deterministic Damerau–Levenshtein distance is one or two edits and its capitalization style matches; it does not rank alternative proposals or check meaning. The native correction can still be wrong.
+- Candidates must be at least three characters and contain only ASCII letters or the ASCII apostrophe (`'`), with at least one ASCII letter. Tokens containing other punctuation or digits are skipped; apostrophes are allowed only as part of this ASCII-word token policy. Exact allowlisted technical vocabulary is protected from native lookup, and unknown mixed-case or all-uppercase identifiers bypass the native backend. Safe unknown lowercase and title-case words retain native fallback; this remains an exact, bounded vocabulary policy rather than fuzzy code detection.
+- The PTY wrapper tracks keystrokes, not the child application's internal state. It cannot reliably tell whether the child is in a prompt, editor, code block, or another input mode, and an eligible word in code-like input that is not covered by the protection policy can be changed.
 - Glide uses the terminal's configured termios erase byte for backspace tracking. Unknown input, escape sequences, paste, and non-ASCII input invalidate live word tracking until Enter starts a new line; input bytes are still forwarded unchanged.
 - Corrections come from macOS `NSSpellChecker`. There is no backend for another operating system.
 - When portable-pty reports a numeric child exit code in the range 0–255, Glide propagates it. On Unix, a child terminated by a signal exits with the conventional status 128 plus the signal number. On session errors, Glide performs bounded PTY cleanup and attempts to restore the host terminal; cleanup or restoration failures produce a `glide: ...` diagnostic and exit 1.
@@ -56,7 +56,7 @@ The program can be a command on `PATH` or an executable path, followed by any ar
 
 ## Check Command
 
-`glide check` checks eligible words among the last four eligible tokens and prints any suggestions and the corrected text:
+`glide check` checks eligible words among the last 16 eligible tokens and prints any suggestions and the corrected text:
 
 ```bash
 ./target/release/glide check --text "Explian how neurel networks works"
@@ -65,9 +65,10 @@ The program can be a command on `PATH` or an executable path, followed by any ar
 Example output; the actual suggestions depend on the macOS spelling dictionary:
 
 ```text
+MESSAGE Explian Explain 0 7
 MESSAGE neurel neural 12 18
-APPLY Explian how neural networks works
-APPLY64 RXhwbGlhbiBob3cgbmV1cmFsIG5ldHdvcmtzIHdvcmtz
+APPLY Explain how neural networks works
+APPLY64 RXhwbGFpbiBob3cgbmV1cmFsIG5ldHdvcmtzIHdvcmtz
 ```
 
 `MESSAGE` reports each correction as its original word, replacement, and zero-based start and end offsets into the original input's UTF-8 bytes. The start is inclusive and the end is exclusive; these are byte offsets, not character indices. `APPLY` is a human-readable, escaped display form and is not authoritative for reconstructing text. `APPLY64` is the standard Base64 encoding of the exact corrected UTF-8 bytes and is authoritative for shell consumers.

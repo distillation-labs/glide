@@ -4,6 +4,53 @@ use super::SpellError;
 
 /// Maximum accepted word length in bytes, enforced before native or distance processing.
 pub(super) const MAX_WORD_BYTES: usize = 64;
+
+const PROTECTED_TECHNICAL_TERMS: &[&str] = &[
+    "actix",
+    "asyncio",
+    "axum",
+    "biome",
+    "bun",
+    "clippy",
+    "cpython",
+    "deno",
+    "dotenv",
+    "esbuild",
+    "eslint",
+    "fastapi",
+    "gitlab",
+    "heroku",
+    "jest",
+    "jinja",
+    "kafka",
+    "kotlin",
+    "logcat",
+    "malloc",
+    "monorepo",
+    "nextjs",
+    "numpy",
+    "oauth",
+    "opentelemetry",
+    "pandas",
+    "pnpm",
+    "prisma",
+    "pydantic",
+    "pyright",
+    "reactjs",
+    "reqwest",
+    "rustfmt",
+    "serde",
+    "sqlx",
+    "supabase",
+    "tokio",
+    "uvicorn",
+    "vite",
+    "vitest",
+    "webassembly",
+    "webpack",
+    "worktree",
+    "zod",
+];
 /// Result of the bounded exact lookup performed before consulting the native backend.
 pub(super) enum ExactCorrection {
     NotFound,
@@ -23,6 +70,8 @@ pub(super) fn exact_correction(word: &str) -> ExactCorrection {
     };
 
     let correction = match lookup {
+        "accomodate" => "accommodate",
+        "adress" => "address",
         "authntication" => "authentication",
         "componant" => "component",
         "configuraton" => "configuration",
@@ -39,6 +88,8 @@ pub(super) fn exact_correction(word: &str) -> ExactCorrection {
         "langauge" => "language",
         "neurel" => "neural",
         "occured" => "occurred",
+        "occurence" => "occurrence",
+        "paramater" => "parameter",
         "paramter" => "parameter",
         "pleaes" => "please",
         "recieve" => "receive",
@@ -47,6 +98,7 @@ pub(super) fn exact_correction(word: &str) -> ExactCorrection {
         "serialise" => "serialize",
         "servcie" => "service",
         "teh" => "the",
+        "wich" => "which",
         _ => return ExactCorrection::NotFound,
     };
 
@@ -63,6 +115,16 @@ pub(super) fn exact_correction(word: &str) -> ExactCorrection {
         }
         CapitalizationStyle::Mixed => ExactCorrection::RejectedCapitalization,
     }
+}
+
+/// Limits native lookup to safe capitalization styles and nontechnical vocabulary.
+pub(super) fn allows_native_lookup(word: &str) -> bool {
+    matches!(
+        capitalization_style(word),
+        CapitalizationStyle::Lower | CapitalizationStyle::Title
+    ) && !PROTECTED_TECHNICAL_TERMS
+        .iter()
+        .any(|term| word.eq_ignore_ascii_case(term))
 }
 
 /// Accepts only close, same-capitalization ASCII suggestions suitable for autocorrection.
@@ -198,7 +260,8 @@ fn damerau_levenshtein(left: &str, right: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{
-        accept_suggestion, damerau_levenshtein, exact_correction, ExactCorrection, MAX_WORD_BYTES,
+        accept_suggestion, allows_native_lookup, damerau_levenshtein, exact_correction,
+        ExactCorrection, MAX_WORD_BYTES,
     };
     use crate::spell::SpellError;
 
@@ -229,6 +292,33 @@ mod tests {
     }
 
     #[test]
+    fn native_lookup_rejects_only_unsafe_styles_and_exact_technical_terms() {
+        for word in [
+            "webpack",
+            "Webpack",
+            "actix",
+            "asyncio",
+            "esbuild",
+            "eslint",
+            "jinja",
+            "oauth",
+            "opentelemetry",
+            "supabase",
+            "webassembly",
+            "worktree",
+            "zod",
+            "mixedCase",
+            "HTTP",
+        ] {
+            assert!(!allows_native_lookup(word), "{word:?}");
+        }
+
+        for word in ["ordinary", "Ordinary", "webpacks", "oauthing"] {
+            assert!(allows_native_lookup(word), "{word:?}");
+        }
+    }
+
+    #[test]
     fn required_exact_corrections_pass_the_existing_policy() {
         for (original, expected) in [
             ("explian", "explain"),
@@ -248,6 +338,11 @@ mod tests {
             ("errror", "error"),
             ("handeling", "handling"),
             ("improvment", "improvement"),
+            ("accomodate", "accommodate"),
+            ("adress", "address"),
+            ("wich", "which"),
+            ("occurence", "occurrence"),
+            ("paramater", "parameter"),
         ] {
             let ExactCorrection::Accepted(correction) = exact_correction(original) else {
                 panic!("missing exact correction for {original:?}");

@@ -14,7 +14,9 @@ use std::error::Error as StdError;
 use std::fmt;
 
 use candidate_filter::{is_candidate, recent_word_spans};
-use correction_policy::{accept_suggestion, exact_correction, ExactCorrection};
+use correction_policy::{
+    accept_suggestion, allows_native_lookup, exact_correction, ExactCorrection,
+};
 use native_backend::{NativeBackend, SpellBackend};
 use protocol_report::{apply_corrections, CheckReport, Correction};
 
@@ -112,6 +114,7 @@ impl<B: SpellBackend> SpellEngine<B> {
                 accept_suggestion(word, &suggestion)?.then_some(suggestion)
             }
             ExactCorrection::RejectedCapitalization => None,
+            ExactCorrection::NotFound if !allows_native_lookup(word) => None,
             ExactCorrection::NotFound => {
                 if let Some(suggestion) = self.backend.first_suggestion(word)? {
                     accept_suggestion(word, &suggestion)?.then_some(suggestion)
@@ -288,19 +291,17 @@ mod tests {
     }
 
     #[test]
-    fn exact_corrections_bypass_the_backend_preserve_case_and_are_cached() {
+    fn exact_corrections_bypass_the_native_safety_policy_and_are_cached() {
         let backend = FakeBackend::new([]);
         let engine = SpellEngine::with_backend(backend);
 
         assert_eq!(
-            engine
-                .suggest_prompt_word("REFRACTOR")
-                .expect("exact candidate"),
-            Some("REFACTOR".into())
+            engine.suggest_prompt_word("TEH").expect("exact candidate"),
+            Some("THE".into())
         );
         assert_eq!(
             engine
-                .check("REFRACTOR")
+                .check("TEH")
                 .expect("cached exact candidate")
                 .corrections
                 .len(),
@@ -313,6 +314,54 @@ mod tests {
             None
         );
         assert!(engine.backend.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn protected_terms_and_code_identifiers_do_not_touch_the_backend() {
+        let backend = FakeBackend::new([]);
+        let engine = SpellEngine::with_backend(backend);
+
+        for word in [
+            "webpack",
+            "Webpack",
+            "supabase",
+            "opentelemetry",
+            "webassembly",
+            "camelCase",
+            "HTTPServer",
+            "UNKNOWN",
+        ] {
+            assert_eq!(
+                engine
+                    .suggest_prompt_word(word)
+                    .expect("word is safely skipped"),
+                None,
+                "{word:?}"
+            );
+        }
+        assert!(engine.backend.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn unknown_lower_and_title_words_keep_the_native_fallback() {
+        let backend = FakeBackend::new([
+            Ok(Some("mispelling".to_owned())),
+            Ok(Some("Ordinary".to_owned())),
+        ]);
+        let engine = SpellEngine::with_backend(backend);
+
+        assert_eq!(
+            engine.suggest_prompt_word("mispeling").expect("lower typo"),
+            Some("mispelling".into())
+        );
+        assert_eq!(
+            engine.suggest_prompt_word("Ordinry").expect("title typo"),
+            Some("Ordinary".into())
+        );
+        assert_eq!(
+            engine.backend.calls.borrow().as_slice(),
+            ["mispeling", "Ordinry"]
+        );
     }
 
     #[test]
