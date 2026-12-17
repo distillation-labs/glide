@@ -10,19 +10,13 @@ pub(super) fn validate_program(program: &OsStr) -> Result<(), Error> {
     validate_program_with_override(program, env::var_os("GLIDE_ALLOW_ANY").as_deref())
 }
 
-fn validate_program_with_override(
-    program: &OsStr,
-    allow_any: Option<&OsStr>,
-) -> Result<(), Error> {
+fn validate_program_with_override(program: &OsStr, allow_any: Option<&OsStr>) -> Result<(), Error> {
     match allow_any {
         Some(value) if value == OsStr::new("1") => return Ok(()),
         Some(value) => {
             return Err(Error::operation_message(
                 "invalid GLIDE_ALLOW_ANY value",
-                format!(
-                    "expected exactly 1, received {:?}",
-                    OsString::from(value)
-                ),
+                format!("expected exactly 1, received {:?}", OsString::from(value)),
             ));
         }
         None => {}
@@ -49,8 +43,9 @@ mod tests {
 
     #[test]
     fn allow_any_requires_the_exact_opt_in_value() {
-        assert!(validate_program_with_override(OsStr::new("anything"), Some(OsStr::new("1")))
-            .is_ok());
+        assert!(
+            validate_program_with_override(OsStr::new("anything"), Some(OsStr::new("1"))).is_ok()
+        );
 
         for value in ["", "0", "true", " 1", "1 "] {
             assert!(validate_program_with_override(
