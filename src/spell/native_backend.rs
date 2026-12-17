@@ -7,7 +7,7 @@ use super::SpellError;
 
 /// Abstraction used to query one word without exposing platform-specific result types.
 pub(crate) trait SpellBackend {
-    /// Returns the backend's first suggestion, or `None` when the word has no result.
+    /// Returns the backend's native correction, or `None` when the word has no result.
     fn first_suggestion(&self, word: &str) -> Result<Option<String>, SpellError>;
 }
 
@@ -33,16 +33,6 @@ fn validate_native_range(
         });
     }
     Ok(true)
-}
-
-/// Converts a native suggestion count and first item into a consistent contract.
-fn first_guess(count: usize, first: Option<String>) -> Result<Option<String>, SpellError> {
-    if count == 0 {
-        return Ok(None);
-    }
-    first.map(Some).ok_or(SpellError::InvalidNativeResult(
-        "nonempty suggestion array has no first object",
-    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -103,22 +93,16 @@ mod platform {
                 return Ok(None);
             }
 
-            let guesses = resources
+            let language = NSString::from_str("");
+            let correction = resources
                 .checker
-                .guessesForWordRange_inString_language_inSpellDocumentWithTag(
+                .correctionForWordRange_inString_language_inSpellDocumentWithTag(
                     NSRange::new(misspelled.location, misspelled.length),
                     &native_word,
-                    None,
+                    &language,
                     resources.document_tag,
                 );
-            let Some(guesses) = guesses else {
-                return Ok(None);
-            };
-            let count = guesses.len();
-            let first = guesses
-                .firstObject()
-                .map(|suggestion| suggestion.to_string());
-            super::first_guess(count, first)
+            Ok(correction.map(|correction| correction.to_string()))
         }
     }
 
@@ -158,7 +142,7 @@ pub(crate) use platform::NativeBackend;
 
 #[cfg(test)]
 mod tests {
-    use super::{first_guess, is_not_found, validate_native_range};
+    use super::{is_not_found, validate_native_range};
     use crate::spell::SpellError;
 
     #[test]
@@ -193,21 +177,6 @@ mod tests {
                 length: 1,
                 expected_length: 3,
             })
-        );
-    }
-
-    #[test]
-    fn treats_empty_suggestion_arrays_as_no_result_and_rejects_missing_objects() {
-        assert_eq!(first_guess(0, None), Ok(None));
-        assert_eq!(
-            first_guess(1, None),
-            Err(SpellError::InvalidNativeResult(
-                "nonempty suggestion array has no first object"
-            ))
-        );
-        assert_eq!(
-            first_guess(1, Some("the".to_owned())),
-            Ok(Some("the".to_owned()))
         );
     }
 }
