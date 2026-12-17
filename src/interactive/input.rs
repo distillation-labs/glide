@@ -1,0 +1,414 @@
+use crate::error::Error;
+
+const ESCAPE_LIMIT: usize = 64;
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum InputPoll {
+    Bytes(Vec<u8>),
+    Timeout,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum InputAction {
+    Insert(char),
+    Space,
+    Enter,
+    Backspace,
+    CtrlC,
+    Left,
+    Right,
+    Unknown,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct InputEvent {
+    pub(super) bytes: Vec<u8>,
+    pub(super) action: InputAction,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct InputParser {
+    state: ParserState,
+}
+
+#[derive(Debug, Default)]
+enum ParserState {
+    #[default]
+    Ground,
+    Escape(Vec<u8>),
+    Csi {
+        bytes: Vec<u8>,
+        overflowed: bool,
+    },
+    Ss3 {
+        bytes: Vec<u8>,
+        overflowed: bool,
+    },
+    ControlString {
+        kind: ControlStringKind,
+        escaped: bool,
+    },
+    Paste {
+        pending: Vec<u8>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+enum ControlStringKind {
+    #[default]
+    Osc,
+    Other,
+}
+
+impl InputParser {
+    pub(super) fn push(&mut self, byte: u8) -> Vec<InputEvent> {
+        let state = std::mem::take(&mut self.state);
+        match state {
+            ParserState::Ground => self.push_ground(byte),
+            ParserState::Escape(mut bytes) => {
+                bytes.push(byte);
+                match byte {
+                    b'[' => {
+                        self.state = ParserState::Csi {
+                            bytes,
+                            overflowed: false,
+                        };
+                        Vec::new()
+                    }
+                    b'O' => {
+                        self.state = ParserState::Ss3 {
+                            bytes,
+                            overflowed: false,
+                        };
+                        Vec::new()
+                    }
+                    b']' => {
+                        self.state = ParserState::ControlString {
+                            kind: ControlStringKind::Osc,
+                            escaped: false,
+                        };
+                        vec![event(bytes, InputAction::Unknown)]
+                    }
+                    b'P' | b'_' | b'^' => {
+                        self.state = ParserState::ControlString {
+                            kind: ControlStringKind::Other,
+                            escaped: false,
+                        };
+                        vec![event(bytes, InputAction::Unknown)]
+                    }
+                    _ => {
+                        self.state = ParserState::Ground;
+                        vec![event(bytes, InputAction::Unknown)]
+                    }
+                }
+            }
+            ParserState::Csi {
+                mut bytes,
+                mut overflowed,
+            } => {
+                if overflowed {
+                    if is_csi_final(byte) {
+                        self.state = ParserState::Ground;
+                    } else {
+                        self.state = ParserState::Csi {
+                            bytes: Vec::new(),
+                            overflowed: true,
+                        };
+                    }
+                    return vec![event(vec![byte], InputAction::Unknown)];
+                }
+
+                bytes.push(byte);
+                if is_csi_final(byte) {
+                    self.state = if bytes.as_slice() == b"\x1b[200~" {
+                        ParserState::Paste {
+                            pending: Vec::new(),
+                        }
+                    } else {
+                        ParserState::Ground
+                    };
+                    let action = match bytes.as_slice() {
+                        b"\x1b[D" => InputAction::Left,
+                        b"\x1b[C" => InputAction::Right,
+                        _ => InputAction::Unknown,
+                    };
+                    vec![event(bytes, action)]
+                } else if bytes.len() >= ESCAPE_LIMIT {
+                    overflowed = true;
+                    self.state = ParserState::Csi {
+                        bytes: Vec::new(),
+                        overflowed,
+                    };
+                    vec![event(bytes, InputAction::Unknown)]
+                } else {
+                    self.state = ParserState::Csi { bytes, overflowed };
+                    Vec::new()
+                }
+            }
+            ParserState::Ss3 {
+                mut bytes,
+                mut overflowed,
+            } => {
+                if overflowed {
+                    if is_csi_final(byte) {
+                        self.state = ParserState::Ground;
+                    } else {
+                        self.state = ParserState::Ss3 {
+                            bytes: Vec::new(),
+                            overflowed: true,
+                        };
+                    }
+                    return vec![event(vec![byte], InputAction::Unknown)];
+                }
+
+                bytes.push(byte);
+                if is_csi_final(byte) {
+                    self.state = ParserState::Ground;
+                    vec![event(bytes, InputAction::Unknown)]
+                } else if bytes.len() >= ESCAPE_LIMIT {
+                    overflowed = true;
+                    self.state = ParserState::Ss3 {
+                        bytes: Vec::new(),
+                        overflowed,
+                    };
+                    vec![event(bytes, InputAction::Unknown)]
+                } else {
+                    self.state = ParserState::Ss3 { bytes, overflowed };
+                    Vec::new()
+                }
+            }
+            ParserState::ControlString { kind, escaped } => {
+                self.state = if (escaped && byte == b'\\') || (matches!(kind, ControlStringKind::Osc) && byte == 0x07) {
+                    ParserState::Ground
+                } else {
+                    ParserState::ControlString {
+                        kind,
+                        escaped: byte == 0x1b,
+                    }
+                };
+                vec![event(vec![byte], InputAction::Unknown)]
+            }
+            ParserState::Paste { mut pending } => {
+                const END: &[u8] = b"\x1b[201~";
+                pending.push(byte);
+                let mut released = Vec::new();
+                while !END.starts_with(&pending) {
+                    released.push(pending.remove(0));
+                }
+                if pending == END {
+                    released.extend(pending);
+                    self.state = ParserState::Ground;
+                } else {
+                    self.state = ParserState::Paste { pending };
+                }
+                if released.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![event(released, InputAction::Unknown)]
+                }
+            }
+        }
+    }
+
+    pub(super) fn timeout(&mut self) -> Option<InputEvent> {
+        let state = std::mem::take(&mut self.state);
+        match state {
+            ParserState::Escape(bytes) => {
+                self.state = ParserState::Ground;
+                Some(event(bytes, InputAction::Unknown))
+            }
+            ParserState::Csi {
+                bytes,
+                overflowed: false,
+            }
+            | ParserState::Ss3 {
+                bytes,
+                overflowed: false,
+            } => {
+                self.state = ParserState::Ground;
+                Some(event(bytes, InputAction::Unknown))
+            }
+            ParserState::Paste { pending } => {
+                self.state = ParserState::Paste {
+                    pending: Vec::new(),
+                };
+                (!pending.is_empty()).then(|| event(pending, InputAction::Unknown))
+            }
+            ParserState::Csi {
+                overflowed: true, ..
+            }
+            | ParserState::Ss3 {
+                overflowed: true, ..
+            } => {
+                self.state = ParserState::Ground;
+                None
+            }
+            state => {
+                self.state = state;
+                None
+            }
+        }
+    }
+
+    fn push_ground(&mut self, byte: u8) -> Vec<InputEvent> {
+        if byte == 0x1b {
+            self.state = ParserState::Escape(vec![byte]);
+            return Vec::new();
+        }
+
+        let action = match byte {
+            b' ' => InputAction::Space,
+            b'\r' | b'\n' => InputAction::Enter,
+            0x08 | 0x7f => InputAction::Backspace,
+            0x03 => InputAction::CtrlC,
+            0x21..=0x7e => InputAction::Insert(byte as char),
+            _ => InputAction::Unknown,
+        };
+        vec![event(vec![byte], action)]
+    }
+}
+
+fn is_csi_final(byte: u8) -> bool {
+    (0x40..=0x7e).contains(&byte)
+}
+
+fn event(bytes: Vec<u8>, action: InputAction) -> InputEvent {
+    InputEvent { bytes, action }
+}
+
+#[cfg(unix)]
+pub(super) fn poll_input() -> Result<InputPoll, Error> {
+    use std::io;
+
+    loop {
+        let mut descriptor = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let poll_result = unsafe {
+            // SAFETY: descriptor points to one initialized pollfd for the duration of poll.
+            libc::poll(&mut descriptor, 1, 50)
+        };
+        if poll_result < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(Error::operation("polling host input failed", error));
+        }
+        if poll_result == 0 {
+            return Ok(InputPoll::Timeout);
+        }
+        if descriptor.revents & libc::POLLNVAL != 0 {
+            return Err(Error::operation(
+                "polling host input failed",
+                io::Error::new(io::ErrorKind::InvalidInput, "stdin file descriptor is invalid"),
+            ));
+        }
+        if descriptor.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) == 0 {
+            continue;
+        }
+
+        let mut bytes = [0u8; 256];
+        let read_count = unsafe {
+            // SAFETY: bytes is a writable 256-byte buffer and STDIN_FILENO is the polled descriptor.
+            libc::read(
+                libc::STDIN_FILENO,
+                bytes.as_mut_ptr().cast(),
+                bytes.len(),
+            )
+        };
+        if read_count == 0 {
+            return Ok(InputPoll::Closed);
+        }
+        if read_count < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted
+                || error.kind() == io::ErrorKind::WouldBlock
+            {
+                continue;
+            }
+            return Err(Error::operation("reading host input failed", error));
+        }
+        return Ok(InputPoll::Bytes(
+            bytes[..read_count as usize].to_vec(),
+        ));
+    }
+}
+
+#[cfg(not(unix))]
+pub(super) fn poll_input() -> Result<InputPoll, Error> {
+    Err(Error::UnsupportedPlatform {
+        operation: "interactive host input polling",
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{InputAction, InputParser};
+
+    fn parse(bytes: &[u8]) -> (Vec<u8>, Vec<InputAction>) {
+        let mut parser = InputParser::default();
+        let mut forwarded = Vec::new();
+        let mut actions = Vec::new();
+        for byte in bytes {
+            for event in parser.push(*byte) {
+                forwarded.extend(event.bytes);
+                actions.push(event.action);
+            }
+        }
+        if let Some(event) = parser.timeout() {
+            forwarded.extend(event.bytes);
+            actions.push(event.action);
+        }
+        (forwarded, actions)
+    }
+
+    #[test]
+    fn forwards_raw_bytes_once_including_invalid_and_incomplete_sequences() {
+        let bytes = [b'a', 0xff, 0x1b, b'[', b'?', b'9'];
+        let (forwarded, actions) = parse(&bytes);
+        assert_eq!(forwarded, bytes);
+        assert_eq!(
+            actions,
+            vec![
+                InputAction::Insert('a'),
+                InputAction::Unknown,
+                InputAction::Unknown
+            ]
+        );
+    }
+
+    #[test]
+    fn recognizes_only_exact_left_and_right_csi_sequences() {
+        let bytes = b"\x1b[D\x1b[C\x1b[1;5D";
+        let (forwarded, actions) = parse(bytes);
+        assert_eq!(forwarded, bytes);
+        assert_eq!(
+            actions,
+            vec![InputAction::Left, InputAction::Right, InputAction::Unknown]
+        );
+    }
+
+    #[test]
+    fn forwards_ss3_and_osc_dcs_apc_pm_and_bracketed_paste() {
+        let bytes = b"\x1bOA\x1b]title\x07\x1bPdata\x1b\\\x1b_payload\x1b\\\x1b^data\x1b\\\x1b[200~paste\x1b[201~z";
+        let (forwarded, actions) = parse(bytes);
+        assert_eq!(forwarded, bytes);
+        assert!(actions.iter().all(|action| *action == InputAction::Unknown));
+        assert_eq!(actions.last(), Some(&InputAction::Insert('z')));
+    }
+
+    #[test]
+    fn timeout_flushes_escape_bytes_without_resynchronizing() {
+        let mut parser = InputParser::default();
+        assert!(parser.push(0x1b).is_empty());
+        assert!(parser.push(b'[').is_empty());
+        let event = parser.timeout().unwrap();
+        assert_eq!(event.bytes, b"\x1b[");
+        assert_eq!(event.action, InputAction::Unknown);
+        assert_eq!(parser.push(b'x')[0].action, InputAction::Insert('x'));
+    }
+}
