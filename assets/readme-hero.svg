@@ -33,15 +33,15 @@
   <rect x="76" y="116" width="176" height="48" rx="24" fill="url(#chip)"/>
   <text x="94" y="147" fill="white" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="24" font-weight="700">macOS only</text>
   <rect x="268" y="116" width="204" height="48" rx="24" fill="#E2E8F0"/>
-  <text x="286" y="147" fill="#334155" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="24" font-weight="700">Windows soon</text>
+  <text x="286" y="147" fill="#334155" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="24" font-weight="700">one CLI app</text>
 
-  <text x="76" y="268" fill="#0F172A" font-family="ui-rounded, &quot;SF Pro Rounded&quot;, &quot;Avenir Next&quot;, &quot;Trebuchet MS&quot;, sans-serif" font-size="132" font-weight="800">T9T</text>
-  <text x="76" y="354" fill="#0F172A" font-family="ui-rounded, &quot;SF Pro Rounded&quot;, &quot;Avenir Next&quot;, &quot;Trebuchet MS&quot;, sans-serif" font-size="46" font-weight="700">T9 for terminal AI</text>
+  <text x="76" y="268" fill="#0F172A" font-family="ui-rounded, &quot;SF Pro Rounded&quot;, &quot;Avenir Next&quot;, &quot;Trebuchet MS&quot;, sans-serif" font-size="132" font-weight="800">Glide</text>
+  <text x="76" y="354" fill="#0F172A" font-family="ui-rounded, &quot;SF Pro Rounded&quot;, &quot;Avenir Next&quot;, &quot;Trebuchet MS&quot;, sans-serif" font-size="46" font-weight="700">Spellcheck for terminal AI</text>
 
   <text x="76" y="432" fill="#334155" font-family="Inter, Arial, sans-serif" font-size="28">
-    <tspan x="76" dy="0">A local spelling layer for Codex, Claude, and Gemini.</tspan>
-    <tspan x="76" dy="40">Fix obvious prompt typos in the terminal without touching</tspan>
-    <tspan x="76" dy="40">paths, flags, URLs, or code-like tokens.</tspan>
+    <tspan x="76" dy="0">A local macOS CLI for Codex, Claude, and Gemini.</tspan>
+    <tspan x="76" dy="40">Press Space to check eligible words as you type.</tspan>
+    <tspan x="76" dy="40">Uses the first native spelling suggestion.</tspan>
   </text>
 
   <g filter="url(#shadow)">
@@ -51,10 +51,10 @@
     <circle cx="877" cy="181" r="8" fill="#FBBF24"/>
     <circle cx="907" cy="181" r="8" fill="#34D399"/>
 
-    <text x="952" y="189" fill="#94A3B8" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="24">codex via t9t</text>
+    <text x="952" y="189" fill="#94A3B8" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="24">glide exec codex</text>
 
     <text x="852" y="286" fill="#E2E8F0" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="30">
-      <tspan x="852" dy="0">$ codex</tspan>
+      <tspan x="852" dy="0">$ glide exec codex</tspan>
       <tspan x="852" dy="68">></tspan>
       <tspan dx="16" fill="#FCA5A5">Explian</tspan>
       <tspan dx="14" fill="#E2E8F0">how</tspan>
