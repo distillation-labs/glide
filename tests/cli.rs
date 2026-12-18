@@ -1,7 +1,8 @@
 #[cfg(target_os = "macos")]
 use std::fs::File;
+use std::io::Write;
 #[cfg(target_os = "macos")]
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 #[cfg(target_os = "macos")]
 use std::os::fd::{AsRawFd, FromRawFd};
 #[cfg(target_os = "macos")]
@@ -9,13 +10,33 @@ use std::time::{Duration, Instant};
 
 use std::process::{Command, Output, Stdio};
 
-const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide suggest --text \"...\"\n  glide complete --prefix \"...\" [--context \"...\"]\n  glide exec <program> [args...]\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n\nSUGGEST OUTPUT:\n  Correction protocol when a fix is found; otherwise COMPLETION <full word>\n\nCOMPLETE OUTPUT:\n  COMPLETION <full word>\n";
+const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide suggest --text \"...\"\n  glide complete --prefix \"...\" [--context \"...\"]\n  glide predict --jsonl-v1\n  glide exec <program> [args...]\n\nINTERNAL PREDICTION PROTOCOL:\n  Private JSONL v1 stdio transport for adapters; not a general user text command.\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n\nSUGGEST OUTPUT:\n  Correction protocol when a fix is found; otherwise COMPLETION <full word>\n\nCOMPLETE OUTPUT:\n  COMPLETION <full word>\n";
 
 fn run_glide(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_glide"))
         .args(args)
         .output()
         .expect("Glide process starts")
+}
+
+fn run_glide_with_input(args: &[&str], input: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_glide"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn glide");
+
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin was not piped")
+        .write_all(input)
+        .expect("failed to write glide stdin");
+    drop(child.stdin.take());
+
+    child.wait_with_output().expect("failed to wait for glide")
 }
 
 fn assert_glide_only_diagnostic(output: &Output, expected: &str) {
@@ -91,6 +112,88 @@ fn invalid_cli_arguments_exit_two_with_only_glide_diagnostics() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert_glide_only_diagnostic(&output, diagnostic);
     }
+}
+
+fn valid_predict_jsonl_request() -> Vec<u8> {
+    let mut request = br#"{"protocol":"glide.suggestions","version":1,"request_id":"cli-test-001","generation":1,"kind":"next_word","snapshot":"hello ","cursor_byte":6,"anchor_bytes":[6,6],"expected":"","context":"hello ","configuration_revision":"test-v1"}"#.to_vec();
+    request.push(b'\n');
+    request
+}
+
+#[test]
+fn predict_jsonl_returns_one_gated_response_line() {
+    let output = run_glide_with_input(&["predict", "--jsonl-v1"], &valid_predict_jsonl_request());
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let stdout = std::str::from_utf8(&output.stdout).expect("JSONL response should be UTF-8");
+    assert_eq!(
+        stdout.matches('\n').count(),
+        1,
+        "one response line expected"
+    );
+    assert!(stdout.ends_with('\n'));
+    let response: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("response is valid JSON");
+    let candidates = response
+        .get("candidates")
+        .and_then(serde_json::Value::as_array)
+        .expect("candidates is an array");
+    assert!(candidates.is_empty());
+
+    let abstain_reason = response
+        .get("abstain_reason")
+        .and_then(serde_json::Value::as_str)
+        .expect("gated response has an abstain reason");
+    const V1_ABSTAIN_REASONS: &[&str] = &[
+        "no_candidates",
+        "low_margin",
+        "protected_context",
+        "unsupported_input",
+        "budget_exceeded",
+        "stale_snapshot",
+        "invalid_candidate",
+        "provider_unavailable",
+        "feature_not_enabled",
+    ];
+    assert!(V1_ABSTAIN_REASONS.contains(&abstain_reason));
+    assert_eq!(abstain_reason, "feature_not_enabled");
+}
+
+#[test]
+fn predict_jsonl_malformed_json_has_fixed_prompt_free_error() {
+    let output = run_glide_with_input(&["predict", "--jsonl-v1"], b"{not-json PROMPT_CANARY}\n");
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_glide_only_diagnostic(
+        &output,
+        "prediction protocol failed: invalid prediction JSON object",
+    );
+}
+
+#[test]
+fn predict_jsonl_oversized_frame_has_fixed_error() {
+    let input = vec![b'x'; 8 * 1024 + 1];
+    let output = run_glide_with_input(&["predict", "--jsonl-v1"], &input);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_glide_only_diagnostic(
+        &output,
+        "prediction protocol failed: prediction JSONL frame exceeds its byte limit",
+    );
+}
+
+#[test]
+fn predict_jsonl_rejects_a_second_line() {
+    let mut input = valid_predict_jsonl_request();
+    input.extend_from_slice(b"{}\n");
+    let output = run_glide_with_input(&["predict", "--jsonl-v1"], &input);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_glide_only_diagnostic(
+        &output,
+        "prediction protocol failed: invalid prediction JSONL framing",
+    );
 }
 
 #[test]
