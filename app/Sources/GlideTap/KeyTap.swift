@@ -19,13 +19,11 @@ public enum KeyTapError: Error, Equatable, Sendable {
 
 /// Watches keyDown events for the whole login session and consumes only the keys the handler asks to consume.
 ///
-/// Tab (keycode 48) with no Command, Control, Option, or Shift is classified `.tab`. Every other key, including
-/// modified Tab, is `.other`. The handler runs on the tap's own thread and must return quickly.
-/// Events are returned unchanged unless the handler returns `.consume`.
+/// Keys are classified by `KeyClassifier`: plain Tab is `.tab`, Space, Return, and ASCII punctuation are
+/// `.wordBoundary`, and everything else is `.other`. A word boundary is passed to the handler as a trigger but is
+/// never consumed. The handler runs on the tap's own thread and must return quickly.
+/// Events are returned unchanged unless the handler returns `.consume` for a `.tab` or `.other` key.
 public final class KeyTap {
-    private static let tabKeyCode: Int64 = 48
-    private static let blockingModifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
-
     private let handler: KeyHandler
     private let lock = NSLock()
     private var port: CFMachPort?
@@ -106,8 +104,10 @@ public final class KeyTap {
     fileprivate func process(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         switch type {
         case .keyDown:
-            let decision = handler.handle(Self.classify(event))
-            return decision == .consume ? nil : Unmanaged.passUnretained(event)
+            let key = Self.classify(event)
+            let decision = handler.handle(key)
+            let consumes = decision == .consume && key != .wordBoundary
+            return consumes ? nil : Unmanaged.passUnretained(event)
         case .tapDisabledByTimeout:
             lock.lock()
             let tap = port
@@ -122,11 +122,31 @@ public final class KeyTap {
     }
 
     static func classify(_ event: CGEvent) -> KeyClass {
-        guard event.getIntegerValueField(.keyboardEventKeycode) == tabKeyCode,
-              event.flags.intersection(blockingModifiers).isEmpty else {
-            return .other
+        KeyClassifier.classify(
+            keyCode: event.getIntegerValueField(.keyboardEventKeycode),
+            modifiers: modifiers(of: event.flags),
+            producedText: producedText(of: event)
+        )
+    }
+
+    private static func modifiers(of flags: CGEventFlags) -> KeyModifiers {
+        var modifiers: KeyModifiers = []
+        if flags.contains(.maskShift) { modifiers.insert(.shift) }
+        if flags.contains(.maskControl) { modifiers.insert(.control) }
+        if flags.contains(.maskAlternate) { modifiers.insert(.option) }
+        if flags.contains(.maskCommand) { modifiers.insert(.command) }
+        return modifiers
+    }
+
+    /// The text the key produces under the active layout. Used only to recognize punctuation.
+    private static func producedText(of event: CGEvent) -> String? {
+        var length = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        event.keyboardGetUnicodeString(maxStringLength: characters.count, actualStringLength: &length, unicodeString: &characters)
+        guard length > 0 else {
+            return nil
         }
-        return .tab
+        return String(utf16CodeUnits: characters, count: min(length, characters.count))
     }
 }
 

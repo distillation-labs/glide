@@ -37,6 +37,7 @@ private func parse(_ arguments: [String]) -> Options? {
 private final class PassiveCounter: KeyHandler {
     private let lock = NSLock()
     private var tabs = 0
+    private var boundaries = 0
     private var others = 0
 
     /// Counts only; never consumes a key.
@@ -45,15 +46,16 @@ private final class PassiveCounter: KeyHandler {
         defer { lock.unlock() }
         switch key {
         case .tab: tabs += 1
+        case .wordBoundary: boundaries += 1
         case .other: others += 1
         }
         return .passThrough
     }
 
-    var summary: (tabs: Int, others: Int) {
+    var summary: (tabs: Int, boundaries: Int, others: Int) {
         lock.lock()
         defer { lock.unlock() }
-        return (tabs, others)
+        return (tabs, boundaries, others)
     }
 }
 
@@ -112,7 +114,7 @@ private func runTap(seconds: Int) {
     Thread.sleep(forTimeInterval: TimeInterval(seconds))
     tap.stop()
     let summary = counter.summary
-    print("tap: ran \(seconds)s, tab keys \(summary.tabs), other keys \(summary.others)")
+    print("tap: ran \(seconds)s, tab keys \(summary.tabs), boundary keys \(summary.boundaries), other keys \(summary.others)")
 }
 
 guard let options = parse(Array(CommandLine.arguments.dropFirst())) else {
