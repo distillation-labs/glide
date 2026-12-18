@@ -26,8 +26,8 @@ public final class AccessibilityTextInserter: TextInserter {
 
     /// Same as `insert`, but reports which path changed the field, or nil when nothing was changed.
     ///
-    /// The keystroke fallback runs only when the Accessibility write fails with an error. A write that
-    /// reports success is never repeated, so text is not doubled in apps that accept the write but apply it late.
+    /// The keystroke fallback runs only when the Accessibility write fails, or reports success without leaving the
+    /// expected text in the field. A verified write is never repeated, so text is not doubled.
     public func insertReportingPath(_ text: String, replacingLast count: Int) -> InsertionPath? {
         guard count >= 0, !(text.isEmpty && count == 0), !AccessibilityPermission.isSecureInputEnabled,
               let element = AccessibilitySupport.focusedElement(),
@@ -46,19 +46,40 @@ public final class AccessibilityTextInserter: TextInserter {
     }
 
     private func replaceViaAccessibility(_ element: AXUIElement, text: String, count: Int, original: CFRange) -> Bool {
+        let before = AccessibilitySupport.string(element, kAXValueAttribute)
         if count > 0 {
             let target = CFRange(location: original.location - count, length: count)
             guard AccessibilitySupport.setSelectedRange(element, target) else {
                 return false
             }
         }
-        if AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
+        if AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success,
+           Self.appliedWrite(before: before, after: AccessibilitySupport.string(element, kAXValueAttribute), original: original, count: count, text: text) {
             return true
         }
-        // Put the caret back before the keystroke fallback, so its backspaces do not run over a selection.
+        // Some apps (Chromium and Electron fields) accept the write but leave the text unchanged. The selection
+        // then still covers the old word, and the next key would replace it. Restore the caret and fall back.
         AccessibilitySupport.setSelectedRange(element, original)
         return false
     }
+
+    /// The write counts as applied only when the field now holds the expected text: the value before the caret
+    /// with the replacement, then the value after the caret. Unknown values keep the write as applied, so apps
+    /// without a readable value are not retried.
+    private static func appliedWrite(before: String?, after: String?, original: CFRange, count: Int, text: String) -> Bool {
+        guard let before, let after else {
+            return true
+        }
+        let units = Array(before.utf16)
+        let start = original.location - count
+        guard start >= 0, original.location <= units.count else {
+            return true
+        }
+        let expected = Array(units[0..<start]) + Array(text.utf16) + Array(units[original.location...])
+        return after.utf16.elementsEqual(expected)
+    }
+
+
 
     private func replaceViaKeystrokes(text: String, count: Int) -> Bool {
         guard let source = CGEventSource(stateID: .combinedSessionState) else {
