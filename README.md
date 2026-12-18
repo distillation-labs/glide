@@ -57,9 +57,21 @@ Glide was in the middle, and its exit code and output stay unchanged.
 
 1. Glide starts your tool inside a private terminal that Glide controls.
 2. Glide watches the words you type and keeps track of the current line.
-3. On Space, Glide asks the macOS spell checker about the last word.
-4. Glide applies the fix only when the suggestion is close to your word
-   and uses the same capital letters. Otherwise it leaves your text alone.
+3. On Space, Glide asks the macOS spell checker about the last word alone.
+4. Glide applies a fix only when the suggestion is close and uses the same
+   capital letters. Otherwise it leaves your text alone.
+5. On Tab in the optional zsh helper, Glide first offers any typo
+   correction. If there is none, it can complete a final ASCII word
+   prefix at the end of the line using macOS dictionary suggestions.
+   When nearby text suggests a coding task, a built-in technical name
+   can take priority over a generic word only when the prefix identifies
+   it unambiguously.
+
+Completion uses macOS dictionary suggestions. A small offline n-gram ranker
+blends a coding-focused table with a general-English table to reorder those
+candidates when the bounded context is at least 20 bytes and includes an
+explicit coding cue; elsewhere native order is preserved. The blended ranker
+is fully local and makes no runtime network requests.
 
 Some common coding typos are also fixed from a small built-in list, even
 when the macOS dictionary does not know them.
@@ -99,6 +111,42 @@ Each `MESSAGE` line names one word, its fix, and where the word sits in
 your text. `APPLY64` holds the full corrected line, encoded so scripts
 can read it safely. Empty output means Glide found nothing to fix.
 
+## Complete a word
+
+Scripts and shell tools can ask Glide to complete a word from an ASCII
+prefix, optionally providing the text immediately before it as context:
+
+```bash
+glide complete --prefix "..."
+glide complete --prefix "receiv" --context "please "
+```
+
+When a completion is available, Glide prints exactly
+`COMPLETION <full word>` followed by a newline. No suggestion produces
+empty output. Completion starts with macOS dictionary candidates and also
+uses a small built-in list of technical names. In long contexts with an
+explicit coding cue, an offline n-gram ranker may reorder the native
+candidates. Protected technical names retain their existing precedence
+and ambiguity rules. No model is downloaded and no runtime network is used.
+
+The bundled n-gram tables are derived from OpenAssistant/oasst2 and are
+licensed under Apache-2.0; see `LICENSE-OASST2`.
+
+## Suggest for shell integrations
+
+Scripts can use one command to prefer a correction and fall back to a
+completion of the final prefix on the last line:
+
+```bash
+glide suggest --text "please receiv"
+```
+
+When a correction is available, `suggest` prints the same `MESSAGE`,
+`APPLY`, and `APPLY64` records as `check`. Otherwise, a matching final
+ASCII prefix can produce `COMPLETION <full word>`; no result produces
+empty output. Corrections query the word alone. Completion uses the preceding
+text as bounded context.
+
 ## Optional: use it in your shell
 
 Glide also has an optional helper for the zsh shell. It checks the line
@@ -108,9 +156,11 @@ you are typing before you run it. Load it with this command:
 source ./share/glide.zsh
 ```
 
-Space and Enter then only show a hint. Tab applies the fix when one is
-available, and otherwise runs normal completion. This helper is separate
-from the terminal mode above, and it does not change running tools.
+Space and Enter show a hint. Tab applies a typo fix when one is available;
+otherwise Glide completes a final ASCII word prefix at the end of the
+current line using the preceding text as context, then falls back to
+normal shell completion. This helper is separate from the terminal mode
+above, and it does not change running tools.
 
 ## Build from source
 
@@ -136,6 +186,22 @@ zsh -f tests/zsh_protocol.zsh
 The main source files are `src/main.rs` for commands, `src/live_mode/`
 for the terminal session, and `src/spell/` for spelling and output.
 
+### Regenerate the completion ranker
+
+The checked-in completion tables are reproducible from the pinned OASST2
+training split. PyArrow is needed only for regeneration:
+
+```bash
+python3 -m pip install pyarrow
+curl -L 'https://huggingface.co/datasets/OpenAssistant/oasst2/resolve/179dd21fc55192153d94adb0e0ce8f69e222bf75/data/train-00000-of-00001-88ba0162028a73fc.parquet' -o /tmp/oasst2-train.parquet
+python3 scripts/generate-completion-ranker.py --input /tmp/oasst2-train.parquet
+```
+
+The coding-focused and general-English tables are blended at runtime with
+50% and 50% log-score weights. The generated tables and binary offset indexes
+are included with Glide; runtime does not require PyArrow or the source dataset.
+
+
 ## Releasing
 
 1. Bump `version` in `Cargo.toml`, then run `cargo update -w`.
@@ -146,4 +212,5 @@ for the terminal session, and `src/spell/` for spelling and output.
 
 ## License
 
-MIT. Copyright (c) 2026 Japneet Kalkat.
+Glide's code is MIT. The bundled completion ranker data is derived from
+OpenAssistant/oasst2 (Apache-2.0); see `LICENSE-OASST2` for the data license.

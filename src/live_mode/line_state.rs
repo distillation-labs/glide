@@ -115,6 +115,18 @@ impl LineTracker {
         Some((start, self.cursor, token.iter().collect::<String>()))
     }
 
+    /// Returns the trailing ASCII word and up to 256 bytes of trusted line context.
+    pub(super) fn current_word_with_context(&self) -> Option<(usize, usize, String, String)> {
+        if !self.chars.iter().all(char::is_ascii) {
+            return None;
+        }
+
+        let (start, end, prefix) = self.current_word()?;
+        let context_start = start.saturating_sub(256);
+        let context = self.chars[context_start..start].iter().collect();
+        Some((start, end, prefix, context))
+    }
+
     /// Replaces a range at the trusted cursor; invalid ranges invalidate the model.
     pub(super) fn replace_range(&mut self, start: usize, end: usize, replacement: &str) {
         if self.trust != Trust::Known || start > end || end > self.chars.len() || end != self.cursor
@@ -165,6 +177,44 @@ mod tests {
             tracker.current_word(),
             Some((6, 14, String::from("badwordx")))
         );
+    }
+
+    #[test]
+    fn returns_trailing_word_with_preceding_line_context() {
+        let mut tracker = LineTracker::default();
+        for ch in "please receiv".chars() {
+            tracker.insert(ch);
+        }
+
+        assert_eq!(
+            tracker.current_word_with_context(),
+            Some((7, 13, String::from("receiv"), String::from("please ")))
+        );
+    }
+
+    #[test]
+    fn bounds_context_to_the_last_256_ascii_bytes() {
+        let mut tracker = LineTracker::default();
+        let line = format!("{} receiv", "x".repeat(300));
+        for ch in line.chars() {
+            tracker.insert(ch);
+        }
+
+        let (start, end, prefix, context) = tracker.current_word_with_context().unwrap();
+        assert_eq!((start, end, prefix.as_str()), (301, 307, "receiv"));
+        assert_eq!(context.len(), 256);
+        assert_eq!(context, format!("{} ", "x".repeat(255)));
+    }
+    #[test]
+    fn with_context_rejects_untrusted_or_non_ascii_line_state() {
+        let mut tracker = LineTracker::default();
+        for ch in "café word".chars() {
+            tracker.insert(ch);
+        }
+        assert_eq!(tracker.current_word_with_context(), None);
+
+        tracker.invalidate();
+        assert_eq!(tracker.current_word_with_context(), None);
     }
 
     #[test]

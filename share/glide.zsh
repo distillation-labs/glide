@@ -28,6 +28,20 @@ typeset -ga _GLIDE_CACHE_MESSAGE_ENDS=()
 typeset -ga _GLIDE_CACHE_MESSAGE_ORIGINALS=()
 typeset -ga _GLIDE_CACHE_MESSAGE_REPLACEMENTS=()
 
+# Keep one context-sensitive completion result, including no-result responses.
+typeset -gi _GLIDE_COMPLETION_CACHE_VALID=0
+typeset -g _GLIDE_COMPLETION_CACHE_BIN=""
+typeset -g _GLIDE_COMPLETION_CACHE_PREFIX=""
+typeset -g _GLIDE_COMPLETION_CACHE_CONTEXT=""
+typeset -g _GLIDE_COMPLETION_CACHE_OUTPUT=""
+
+typeset -gi _GLIDE_SUGGEST_CACHE_VALID=0
+typeset -g _GLIDE_SUGGEST_CACHE_BIN=""
+typeset -g _GLIDE_SUGGEST_CACHE_BUFFER=""
+typeset -gi _GLIDE_SUGGEST_CACHE_STATUS=0
+typeset -g _GLIDE_SUGGEST_CACHE_OUTPUT=""
+
+
 # Report shell-consumer errors without retaining partially parsed protocol state.
 _glide_report_error() {
   _GLIDE_APPLY64=""
@@ -380,7 +394,198 @@ _glide_space() {
   _glide_run_check "$BUFFER"
 }
 
+_glide_cache_completion_result() {
+  _GLIDE_COMPLETION_CACHE_VALID=1
+  _GLIDE_COMPLETION_CACHE_BIN="$GLIDE_BIN"
+  _GLIDE_COMPLETION_CACHE_PREFIX="$1"
+  _GLIDE_COMPLETION_CACHE_CONTEXT="$2"
+  _GLIDE_COMPLETION_CACHE_OUTPUT="$3"
+}
+
+# Complete only a trusted ASCII word prefix at the end of the current line.
+_glide_complete_prefix() {
+  setopt localoptions
+
+  local prefix_buffer="$BUFFER"
+  local prefix
+  local completion_output
+  local completion_status=0
+  local completion_word
+  local completion_line
+  local completion_re='^COMPLETION ([A-Za-z]+)$'
+  local prefix_re='(^|[^A-Za-z0-9_])([A-Za-z]+)$'
+  local prefix_end
+  local before=""
+  local after=""
+  local context=""
+  local completion_cache_hit=0
+
+  (( CURSOR > 0 && CURSOR <= ${#BUFFER} )) || return 1
+  if (( CURSOR < ${#BUFFER} )) && [[ "${BUFFER[$((CURSOR + 1))]}" != $'\n' ]]; then
+    return 1
+  fi
+  prefix_buffer="${prefix_buffer[1,$CURSOR]}"
+  prefix_buffer="${prefix_buffer##*$'\n'}"
+  if ! [[ "$prefix_buffer" =~ $prefix_re ]]; then
+    return 1
+  fi
+  prefix="${match[2]}"
+  if (( ${#prefix_buffer} > ${#prefix} )); then
+    context="${prefix_buffer[1,$((${#prefix_buffer} - ${#prefix}))]}"
+  fi
+
+  if (( _GLIDE_COMPLETION_CACHE_VALID )) \
+    && [[ "$GLIDE_BIN" == "$_GLIDE_COMPLETION_CACHE_BIN" \
+      && "$prefix" == "$_GLIDE_COMPLETION_CACHE_PREFIX" \
+      && "$context" == "$_GLIDE_COMPLETION_CACHE_CONTEXT" ]]; then
+    completion_output="$_GLIDE_COMPLETION_CACHE_OUTPUT"
+    completion_cache_hit=1
+  else
+    completion_output="$({
+      "$GLIDE_BIN" complete --prefix "$prefix" --context "$context" 2>&1
+      completion_status=$?
+      printf '\034'
+      exit "$completion_status"
+    })"
+    completion_status=$?
+    completion_output="${completion_output%$'\034'}"
+    (( completion_status == 0 )) || return 1
+  fi
+
+  if [[ -z "$completion_output" ]]; then
+    if (( ! completion_cache_hit )); then
+      _glide_cache_completion_result "$prefix" "$context" ""
+    fi
+    return 1
+  fi
+
+  [[ "$completion_output" == *$'\n' ]] || return 1
+  completion_line="${completion_output%$'\n'}"
+  [[ "$completion_line" != *$'\n'* ]] || return 1
+  [[ "$completion_line" =~ $completion_re ]] || return 1
+  completion_word="${match[1]}"
+  (( ${#completion_word} > ${#prefix} )) || return 1
+  [[ "$completion_word" == "$prefix"* ]] || return 1
+  if (( ! completion_cache_hit )); then
+    _glide_cache_completion_result "$prefix" "$context" "$completion_output"
+  fi
+
+  prefix_end=$((CURSOR - ${#prefix}))
+  if (( prefix_end > 0 )); then
+    before="${BUFFER[1,$prefix_end]}"
+  fi
+  if (( CURSOR < ${#BUFFER} )); then
+    after="${BUFFER[$((CURSOR + 1)),${#BUFFER}]}"
+  fi
+  BUFFER="${before}${completion_word}${after}"
+  CURSOR=$((${#before} + ${#completion_word}))
+  zle redisplay
+}
+
+_glide_apply_suggest_completion() {
+  setopt localoptions
+
+  local output="$1"
+  local completion_line
+  local completion_word
+  local prefix_buffer="${BUFFER##*$'\n'}"
+  local prefix_re='(^|[^A-Za-z0-9_])([A-Za-z]+)$'
+  local completion_re='^COMPLETION ([A-Za-z]+)$'
+  local prefix
+  local prefix_end
+  local before=""
+
+  (( CURSOR == ${#BUFFER} && CURSOR > 0 )) || return 1
+  [[ "$prefix_buffer" =~ $prefix_re ]] || return 1
+  prefix="${match[2]}"
+
+  [[ "$output" == *$'\n' ]] || return 1
+  completion_line="${output%$'\n'}"
+  [[ "$completion_line" != *$'\n'* ]] || return 1
+  [[ "$completion_line" =~ $completion_re ]] || return 1
+  completion_word="${match[1]}"
+  (( ${#completion_word} > ${#prefix} )) || return 1
+  [[ "$completion_word" == "$prefix"* ]] || return 1
+
+  prefix_end=$((CURSOR - ${#prefix}))
+  if (( prefix_end > 0 )); then
+    before="${BUFFER[1,$prefix_end]}"
+  fi
+  BUFFER="${before}${completion_word}"
+  CURSOR=${#BUFFER}
+  zle redisplay
+}
+
+_glide_run_suggest() {
+  local buffer="$1"
+  local suggest_status=0
+
+  _glide_clear_check_state
+  zle -M -- ""
+  if (( _GLIDE_SUGGEST_CACHE_VALID )) \
+    && [[ "$GLIDE_BIN" == "$_GLIDE_SUGGEST_CACHE_BIN" \
+      && "$buffer" == "$_GLIDE_SUGGEST_CACHE_BUFFER" ]]; then
+    _GLIDE_CHECK_OUTPUT="$_GLIDE_SUGGEST_CACHE_OUTPUT"
+    suggest_status="$_GLIDE_SUGGEST_CACHE_STATUS"
+  else
+    _GLIDE_CHECK_OUTPUT="$({
+      "$GLIDE_BIN" suggest --text "$buffer" 2>&1
+      suggest_status=$?
+      printf '\034'
+      exit "$suggest_status"
+    })"
+    suggest_status=$?
+    _GLIDE_CHECK_OUTPUT="${_GLIDE_CHECK_OUTPUT%$'\034'}"
+    _GLIDE_SUGGEST_CACHE_VALID=1
+    _GLIDE_SUGGEST_CACHE_BIN="$GLIDE_BIN"
+    _GLIDE_SUGGEST_CACHE_BUFFER="$buffer"
+    _GLIDE_SUGGEST_CACHE_STATUS="$suggest_status"
+    _GLIDE_SUGGEST_CACHE_OUTPUT="$_GLIDE_CHECK_OUTPUT"
+  fi
+
+  if (( suggest_status != 0 )); then
+    if [[ -n "$_GLIDE_CHECK_OUTPUT" ]]; then
+      _glide_report_error "Glide suggest failed (exit $suggest_status): $_GLIDE_CHECK_OUTPUT"
+    else
+      _glide_report_error "Glide suggest failed (exit $suggest_status)."
+    fi
+    return "$suggest_status"
+  fi
+
+  case "$_GLIDE_CHECK_OUTPUT" in
+    MESSAGE\ *|APPLY\ *|APPLY64\ *)
+      if ! _glide_parse_output "$_GLIDE_CHECK_OUTPUT" "$buffer"; then
+        return 1
+      fi
+      if [[ -n "$GLIDE_LAST_HINT" ]]; then
+        zle -M -- "$GLIDE_LAST_HINT"
+      fi
+      ;;
+    *)
+      GLIDE_LAST_ERROR=""
+      GLIDE_LAST_HINT=""
+      ;;
+  esac
+}
+
 _glide_tab() {
+  if (( CURSOR == ${#BUFFER} )); then
+    _glide_run_suggest "$BUFFER"
+    local suggest_status=$?
+    (( suggest_status == 0 )) || return "$suggest_status"
+
+    if (( _GLIDE_HAS_CORRECTION )); then
+      BUFFER="$_GLIDE_DECODED_BUFFER"
+      CURSOR=${#BUFFER}
+      zle redisplay
+      return $?
+    fi
+
+    _glide_apply_suggest_completion "$_GLIDE_CHECK_OUTPUT" && return 0
+    zle expand-or-complete
+    return $?
+  fi
+
   _glide_run_check "$BUFFER"
   local check_status=$?
   (( check_status == 0 )) || return "$check_status"
@@ -392,6 +597,7 @@ _glide_tab() {
     return $?
   fi
 
+  _glide_complete_prefix && return 0
   zle expand-or-complete
 }
 

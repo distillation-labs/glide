@@ -3,6 +3,8 @@
 //! Native ranges are trusted only when they identify the entire input word; document
 //! tags and checker resources stay confined to this module.
 
+#[cfg(any(target_os = "macos", test))]
+use super::correction_policy::{is_ascii_word, MAX_WORD_BYTES};
 use super::SpellError;
 
 /// Abstraction used to query one or more words without exposing platform result types.
@@ -17,8 +19,26 @@ pub(crate) trait SpellBackend {
             .map(|word| self.first_suggestion(word))
             .collect()
     }
+
+    /// Returns valid native completion candidates in their original order.
+    fn completion_candidates_for_prefix_in_context(
+        &self,
+        prefix: &str,
+        _context: &str,
+    ) -> Result<Vec<String>, SpellError> {
+        self.completion_candidates_for_prefix(prefix)
+    }
+
+    /// Returns valid native completion candidates for an eligible partial word.
+    fn completion_candidates_for_prefix(&self, _prefix: &str) -> Result<Vec<String>, SpellError> {
+        Ok(Vec::new())
+    }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn filter_native_suggestion(suggestion: Option<String>) -> Option<String> {
+    suggestion.filter(|value| value.len() <= MAX_WORD_BYTES && is_ascii_word(value))
+}
 fn is_not_found(location: usize, not_found: usize) -> bool {
     location == not_found
 }
@@ -77,6 +97,20 @@ fn joined_word_index(
     })
 }
 
+/// Treat malformed ranges from the native spellchecker as a safe abstention.
+fn native_word_index_or_abstain(
+    location: usize,
+    length: usize,
+    words: &[WordRange],
+    joined_length: usize,
+    not_found: usize,
+) -> Result<Option<usize>, SpellError> {
+    match joined_word_index(location, length, words, joined_length, not_found) {
+        Err(SpellError::InvalidNativeRange { .. }) => Ok(None),
+        result => result,
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use std::cell::OnceCell;
@@ -85,7 +119,13 @@ mod platform {
     use objc2_app_kit::NSSpellChecker;
     use objc2_foundation::{NSInteger, NSRange, NSString, NSUInteger};
 
-    use super::{joined_word_index, SpellBackend, SpellError, WordRange};
+    use super::super::completion_policy::{
+        is_completion_prefix, is_valid_completion, MAX_COMPLETION_CANDIDATES,
+        MAX_COMPLETION_WORD_BYTES,
+    };
+    use super::{
+        filter_native_suggestion, native_word_index_or_abstain, SpellBackend, SpellError, WordRange,
+    };
 
     #[allow(non_upper_case_globals)]
     const NSNotFound: NSInteger = NSInteger::MAX;
@@ -148,7 +188,7 @@ mod platform {
                     location: 0,
                     length: word.len(),
                 }];
-                let Some(_index) = joined_word_index(
+                let Some(_index) = native_word_index_or_abstain(
                     misspelled.location,
                     misspelled.length,
                     &ranges,
@@ -160,20 +200,74 @@ mod platform {
                     continue;
                 };
 
-                suggestions.push(
-                    resources
-                        .checker
-                        .correctionForWordRange_inString_language_inSpellDocumentWithTag(
-                            NSRange::new(misspelled.location, misspelled.length),
-                            &native_word,
-                            &resources.language,
-                            resources.document_tag,
-                        )
-                        .map(|correction| correction.to_string()),
-                );
+                let suggestion = resources
+                    .checker
+                    .correctionForWordRange_inString_language_inSpellDocumentWithTag(
+                        NSRange::new(misspelled.location, misspelled.length),
+                        &native_word,
+                        &resources.language,
+                        resources.document_tag,
+                    )
+                    .map(|correction| correction.to_string());
+                suggestions.push(filter_native_suggestion(suggestion));
             }
 
             Ok(suggestions)
+        }
+
+        fn completion_candidates_for_prefix(
+            &self,
+            prefix: &str,
+        ) -> Result<Vec<String>, SpellError> {
+            self.completion_candidates_for_prefix_in_context(prefix, "")
+        }
+
+        fn completion_candidates_for_prefix_in_context(
+            &self,
+            prefix: &str,
+            context: &str,
+        ) -> Result<Vec<String>, SpellError> {
+            if !is_completion_prefix(prefix) || prefix.len() == MAX_COMPLETION_WORD_BYTES {
+                return Ok(Vec::new());
+            }
+
+            let resources = self.resources.get_or_init(NativeResources::new);
+            let native_input = if context.is_empty() {
+                NSString::from_str(prefix)
+            } else {
+                let mut input = String::with_capacity(context.len() + prefix.len());
+                input.push_str(context);
+                input.push_str(prefix);
+                NSString::from_str(&input)
+            };
+            let prefix_start = context.encode_utf16().count();
+            let prefix_length = prefix.encode_utf16().count();
+            let Some(candidates) = resources
+                .checker
+                .completionsForPartialWordRange_inString_language_inSpellDocumentWithTag(
+                    NSRange::new(prefix_start, prefix_length),
+                    &native_input,
+                    Some(&*resources.language),
+                    resources.document_tag,
+                )
+            else {
+                return Ok(Vec::new());
+            };
+
+            let candidate_count = candidates.len().min(MAX_COMPLETION_CANDIDATES);
+            let mut valid_candidates = Vec::with_capacity(candidate_count);
+            for candidate in candidates.objects_in_range(0..candidate_count) {
+                if candidate.len_utf16() > MAX_COMPLETION_WORD_BYTES as NSUInteger {
+                    continue;
+                }
+
+                let candidate = candidate.to_string();
+                if is_valid_completion(prefix, &candidate) {
+                    valid_candidates.push(candidate);
+                }
+            }
+
+            Ok(valid_candidates)
         }
     }
 
@@ -221,9 +315,30 @@ pub(crate) use platform::NativeBackend;
 
 #[cfg(test)]
 mod tests {
-    use super::{is_not_found, joined_word_index, WordRange};
+    use super::{
+        filter_native_suggestion, is_not_found, joined_word_index, native_word_index_or_abstain,
+        WordRange, MAX_WORD_BYTES,
+    };
     use crate::spell::SpellError;
 
+    #[test]
+    fn filters_native_suggestions_that_are_not_single_ascii_words() {
+        assert_eq!(filter_native_suggestion(Some("add-on".to_owned())), None);
+        assert_eq!(filter_native_suggestion(Some("résumé".to_owned())), None);
+        assert_eq!(
+            filter_native_suggestion(Some("addition".to_owned())),
+            Some("addition".to_owned())
+        );
+        assert_eq!(filter_native_suggestion(None), None);
+    }
+
+    #[test]
+    fn filters_native_suggestions_over_the_word_length_limit() {
+        assert_eq!(
+            filter_native_suggestion(Some("a".repeat(MAX_WORD_BYTES + 1))),
+            None
+        );
+    }
     #[test]
     fn recognizes_signed_nsnotfound_after_unsigned_conversion() {
         let ns_not_found_as_unsigned = isize::MAX as usize;
@@ -258,6 +373,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn abstains_on_invalid_native_range_without_weakening_validator() {
+        let words = [WordRange {
+            location: 0,
+            length: 3,
+        }];
+
+        assert_eq!(
+            native_word_index_or_abstain(1, 2, &words, 3, isize::MAX as usize),
+            Ok(None)
+        );
+        assert_eq!(
+            joined_word_index(1, 2, &words, 3, isize::MAX as usize),
+            Err(SpellError::InvalidNativeRange {
+                location: 1,
+                length: 2,
+                expected_length: 3,
+            })
+        );
+    }
     #[test]
     fn rejects_partial_and_stalled_native_ranges() {
         let words = [

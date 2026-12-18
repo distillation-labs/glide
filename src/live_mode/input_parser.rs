@@ -19,6 +19,7 @@ pub(super) enum InputPoll {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum InputAction {
     Insert(char),
+    Tab,
     Space,
     Enter,
     Backspace,
@@ -310,6 +311,7 @@ impl InputParser {
         }
 
         let action = match byte {
+            b'\t' => InputAction::Tab,
             b' ' => InputAction::Space,
             b'\r' | b'\n' => InputAction::Enter,
             0x08 | 0x7f => InputAction::Backspace,
@@ -379,6 +381,7 @@ fn kitty_plain_key(bytes: &[u8]) -> Option<InputAction> {
     }
     let value: u32 = std::str::from_utf8(code_field).ok()?.parse().ok()?;
     match value {
+        9 => Some(InputAction::Tab),
         32 => Some(InputAction::Space),
         13 => Some(InputAction::Enter),
         127 => Some(InputAction::Backspace),
@@ -542,6 +545,13 @@ mod tests {
             .iter()
             .all(|action| *action == InputAction::Ignore));
         assert_eq!(actions.last(), Some(&InputAction::Insert('k')));
+    }
+    #[test]
+    fn classifies_plain_tab_and_unmodified_kitty_tab() {
+        let bytes = b"\t\x1b[9u";
+        let (forwarded, actions) = parse(bytes);
+        assert_eq!(forwarded, bytes);
+        assert_eq!(actions, vec![InputAction::Tab, InputAction::Tab]);
     }
 
     #[test]
