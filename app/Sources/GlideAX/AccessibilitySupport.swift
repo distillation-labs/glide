@@ -8,7 +8,16 @@ enum AccessibilitySupport {
     static let secureSubrole = "AXSecureTextField"
     static let secureRoles: Set<String> = ["AXSecureTextField"]
 
+    /// Asks the frontmost application for its focused element. The system-wide query
+    /// fails with kAXErrorCannotComplete on some macOS versions, so it is only a fallback.
     static func focusedElement() -> AXUIElement? {
+        if let app = NSWorkspace.shared.frontmostApplication {
+            let appElement = AXUIElementCreateApplication(app.processIdentifier)
+            if let value = copyAttribute(appElement, kAXFocusedUIElementAttribute),
+               CFGetTypeID(value) == AXUIElementGetTypeID() {
+                return (value as! AXUIElement)
+            }
+        }
         let system = AXUIElementCreateSystemWide()
         guard let value = copyAttribute(system, kAXFocusedUIElementAttribute),
               CFGetTypeID(value) == AXUIElementGetTypeID() else {

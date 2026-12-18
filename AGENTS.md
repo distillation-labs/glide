@@ -9,6 +9,8 @@ Glide is a macOS Rust CLI that provides conservative spelling corrections for te
 
 This repository is a binary, not a public Rust library or service.
 
+It also contains `app/`, a separate Swift macOS menu-bar app (system-wide ghost-text completion and autocorrect, direct download, not App Store). The app has its own rules under "App (`app/`)" below.
+
 ## Repository Map
 
 - `src/main.rs`: process entry point, subsystem dispatch, diagnostics, and exit-code mapping.
@@ -19,6 +21,7 @@ This repository is a binary, not a public Rust library or service.
 - `src/spell.rs`: spelling engine facade and orchestration.
 - `src/spell/`: native backend, bounded candidate filtering, correction policy, and protocol report serialization.
 - `share/glide.zsh`: separate zsh line-editor integration; it validates the protocol before mutating `BUFFER`.
+- `app/`: Swift package for the macOS menu-bar app. Targets: `GlideCore` (pure logic), `GlideCloud`, `GlideAX`, `GlideOverlay`, `GlideTap`, `GlideProbe`, `GlideApp`. See `app/QA.md` for the test record.
 - `tests/cli.rs`: CLI integration behavior.
 - `tests/zsh_protocol.zsh`: focused hostile and round-trip protocol tests.
 
@@ -69,3 +72,12 @@ For PTY lifecycle changes, also exercise real PTY exit-code, signal, descendant-
 - Keep protocol serialization in `protocol_report.rs` and shell protocol validation in `share/glide.zsh` aligned.
 - Update `README.md` when user-visible behavior, file layout, requirements, or protocol contracts change.
 - Do not create separate build conventions or documentation systems for the same concern.
+
+## App (`app/`)
+
+- Run `cd app && swift build && swift test && ./scripts/privacy-check.sh` before committing app changes.
+- Only `GlideCloud` may use the network. Nothing may log, print, or write field text. The privacy check enforces this.
+- Secure fields are never read. Reads are allowed only in allowlisted apps while Glide is enabled.
+- Cloud completion sends at most the 256 bytes before the caret, and only when cloud is on, the app is allowlisted, and the field is not secure.
+- API keys live in the Keychain only.
+- Do not run `scripts/notarize.sh` or sign with a Developer ID unless the user asks for it in that turn.
