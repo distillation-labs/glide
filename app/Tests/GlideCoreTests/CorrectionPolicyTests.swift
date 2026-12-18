@@ -141,6 +141,29 @@ final class CorrectionPolicyTests: XCTestCase {
         XCTAssertEqual(plan, CorrectionPlan(original: "helo", replacement: "hello"))
     }
 
+    func testPlanChoosesFirstValidCandidateInOrder() {
+        let plan = CorrectionPolicy.plan(prefix: "helo", candidates: { _ in ["elephant", "Hello", "hello", "hallo"] })
+        XCTAssertEqual(plan, CorrectionPlan(original: "helo", replacement: "hello"))
+    }
+
+    func testPlanConsidersAtMostMaximumCandidates() {
+        var padded = Array(repeating: "elephant", count: CorrectionPolicy.maximumCandidates)
+        padded.append("hello")
+        XCTAssertNil(CorrectionPolicy.plan(prefix: "helo", candidates: { _ in padded }))
+        let within = Array(repeating: "elephant", count: CorrectionPolicy.maximumCandidates - 1) + ["hello"]
+        XCTAssertEqual(CorrectionPolicy.plan(prefix: "helo", candidates: { _ in within })?.replacement, "hello")
+    }
+
+    func testPlanDoesNotConsultCandidatesForExactCorrections() {
+        var consulted = false
+        let plan = CorrectionPolicy.plan(prefix: "teh", candidates: { _ in
+            consulted = true
+            return []
+        })
+        XCTAssertEqual(plan?.replacement, "the")
+        XCTAssertFalse(consulted)
+    }
+
     func testPlanNeverConsultsSpellcheckerForProtectedOrMixedWords() {
         var consulted = false
         let spy: (String) -> String? = { _ in

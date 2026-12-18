@@ -19,6 +19,8 @@ public struct CorrectionPlan: Equatable, Sendable {
 public enum CorrectionPolicy {
     public static let minimumWordLength = 3
     public static let maximumWordLength = 64
+    /// Spellchecker candidates considered for one word. Bounds work before any edit-distance calculation.
+    public static let maximumCandidates = 16
 
     /// Technical vocabulary that must never be autocorrected. Matched case-insensitively.
     public static let protectedTechnicalTerms: Set<String> = [
@@ -66,22 +68,30 @@ public enum CorrectionPolicy {
     /// `suggest` is the spellchecker lookup, called only for words that pass every earlier gate.
     /// It may return nil. The returned suggestion is still validated by `accepts`.
     public static func plan(prefix: String, suggest: (String) -> String?) -> CorrectionPlan? {
+        plan(prefix: prefix, candidates: { word in suggest(word).map { [$0] } ?? [] })
+    }
+
+    /// Proposes a correction for the word at the end of `prefix`, choosing the first valid candidate.
+    ///
+    /// `candidates` is the spellchecker lookup. It is called only for words that pass every earlier gate.
+    /// At most `maximumCandidates` are considered, in order, and each one is validated by `accepts`.
+    public static func plan(prefix: String, candidates: (String) -> [String]) -> CorrectionPlan? {
         guard let word = trailingWord(in: prefix), isEligibleToken(word), !isProtected(word) else {
             return nil
         }
         let style = CapitalizationStyle(word)
         guard style != .mixed else { return nil }
 
-        let candidate: String?
         if let exact = exactCorrection(for: word) {
-            candidate = exact
-        } else if allowsNativeLookup(word) {
-            candidate = suggest(word)
-        } else {
-            candidate = nil
+            guard accepts(original: word, suggestion: exact) else { return nil }
+            return CorrectionPlan(original: word, replacement: exact)
         }
-        guard let candidate, accepts(original: word, suggestion: candidate) else { return nil }
-        return CorrectionPlan(original: word, replacement: candidate)
+        guard allowsNativeLookup(word) else { return nil }
+        let replacement = candidates(word).prefix(maximumCandidates).first {
+            accepts(original: word, suggestion: $0)
+        }
+        guard let replacement else { return nil }
+        return CorrectionPlan(original: word, replacement: replacement)
     }
 
     /// A word is eligible when it is 3-64 ASCII letters and apostrophes with at least one letter.

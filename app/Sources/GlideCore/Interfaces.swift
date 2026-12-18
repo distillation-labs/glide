@@ -37,7 +37,9 @@ public protocol GhostRenderer: AnyObject {
 }
 
 public enum TapDecision: Sendable { case consume, passThrough }
-public enum KeyClass: Sendable { case tab, other }
+
+/// Classified key-down. `wordBoundary` is Space, Return, or ASCII punctuation. It is never consumed.
+public enum KeyClass: Sendable { case tab, wordBoundary, other }
 
 /// Receives classified key-downs. Called on the event tap thread and must return quickly.
 public protocol KeyHandler: AnyObject {

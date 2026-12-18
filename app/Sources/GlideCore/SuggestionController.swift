@@ -105,7 +105,7 @@ public final class SuggestionController: KeyHandler, @unchecked Sendable {
             guard let accepted else { return .passThrough }
             onAccept(accepted)
             return .consume
-        case .other:
+        case .other, .wordBoundary:
             locked {
                 guard state != .idle else { return }
                 invalidate()

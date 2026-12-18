@@ -97,8 +97,56 @@ final class KeyClassifierTests: XCTestCase {
     }
 
     func testOtherKeysAreOther() {
-        XCTAssertEqual(KeyClassifier.classify(keyCode: 36), .other)
         XCTAssertEqual(KeyClassifier.classify(keyCode: 0), .other)
         XCTAssertEqual(KeyClassifier.classify(keyCode: 53), .other)
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 0, producedText: "a"), .other)
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 0, producedText: "7"), .other)
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 0, producedText: "é"), .other)
+    }
+
+    func testSpaceReturnAndKeypadEnterAreWordBoundaries() {
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 49), .wordBoundary)
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 36), .wordBoundary)
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 76), .wordBoundary)
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 49, modifiers: [.shift]), .wordBoundary)
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 36, modifiers: [.shift]), .wordBoundary)
+    }
+
+    func testBoundaryKeysWithShortcutModifiersAreOther() {
+        for modifiers: KeyModifiers in [[.command], [.control], [.option], [.command, .shift]] {
+            XCTAssertEqual(KeyClassifier.classify(keyCode: 49, modifiers: modifiers), .other)
+            XCTAssertEqual(KeyClassifier.classify(keyCode: 36, modifiers: modifiers), .other)
+            XCTAssertEqual(KeyClassifier.classify(keyCode: 0, modifiers: modifiers, producedText: "."), .other)
+        }
+    }
+
+    func testPunctuationIsAWordBoundaryWhenItsTextIsKnown() {
+        for text in [".", ",", ";", ":", "!", "?", "(", ")", "-", "/", "\"", "[", "]", "{", "}", "@", "#", "+"] {
+            XCTAssertEqual(KeyClassifier.classify(keyCode: 0, producedText: text), .wordBoundary, text)
+        }
+    }
+
+    func testApostropheAndUnderscoreAreWordCharactersNotBoundaries() {
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 39, producedText: "'"), .other)
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 27, producedText: "_"), .other)
+    }
+
+    func testPunctuationWithoutProducedTextIsNotABoundary() {
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 47), .other)
+    }
+
+    func testMultiCharacterOrEmptyTextIsNotABoundary() {
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 0, producedText: ""), .other)
+        XCTAssertEqual(KeyClassifier.classify(keyCode: 0, producedText: ".."), .other)
+    }
+
+    func testBoundaryCharacterSetCoversWhitespaceAndAsciiPunctuationOnly() {
+        for character: Character in [" ", "\n", "\r", ".", ",", "!", "~", "`"] {
+            XCTAssertTrue(KeyClassifier.isWordBoundaryCharacter(character), String(character))
+        }
+        for character: Character in ["a", "Z", "0", "9", "'", "_", "\t", "é", "“", "\u{7f}", "\u{1}"] {
+            XCTAssertFalse(KeyClassifier.isWordBoundaryCharacter(character), String(character).debugDescription)
+        }
     }
 }
+

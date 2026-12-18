@@ -182,6 +182,20 @@ final class SuggestionControllerTests: XCTestCase {
         XCTAssertTrue(accepted.values.isEmpty)
     }
 
+    func testWordBoundaryDismissesVisibleSuggestionAndIsNeverConsumed() {
+        let renderer = RecordingRenderer()
+        let accepted = AcceptedRecorder()
+        let controller = makeController(renderer: renderer, accepted: accepted)
+        controller.onFieldChanged(snapshot("hel"))
+        XCTAssertEqual(controller.currentState, .visible("lo"))
+        XCTAssertEqual(controller.handle(.wordBoundary), .passThrough)
+        XCTAssertEqual(controller.currentState, .idle)
+        XCTAssertEqual(controller.handle(.tab), .passThrough)
+        XCTAssertTrue(accepted.values.isEmpty)
+        flush()
+        XCTAssertEqual(renderer.events.last, .hide)
+    }
+
     func testOtherKeyDismissesAndPassesThrough() {
         let renderer = RecordingRenderer()
         let accepted = AcceptedRecorder()
