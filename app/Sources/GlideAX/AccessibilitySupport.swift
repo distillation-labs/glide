@@ -65,17 +65,50 @@ enum AccessibilitySupport {
     }
 
     /// Caret rect in AppKit global coordinates (bottom-left origin), or nil when the app does not report bounds.
+    ///
+    /// Bounds for a zero-length range are wrong in some apps (TextEdit reports the top line of the field). The
+    /// character before the caret gives the correct line and x position, so it is used first. At a line start the
+    /// character after the caret is used. The zero-length query is the last resort.
     static func caretRect(_ element: AXUIElement, location: Int) -> CGRect? {
-        var range = CFRange(location: location, length: 0)
+        if location > 0, !isLineBreak(element, at: location - 1), let glyph = characterRect(element, at: location - 1) {
+            return appKitRect(CGRect(x: glyph.maxX, y: glyph.minY, width: 0, height: glyph.height))
+        }
+        if !isLineBreak(element, at: location), let glyph = characterRect(element, at: location) {
+            return appKitRect(CGRect(x: glyph.minX, y: glyph.minY, width: 0, height: glyph.height))
+        }
+        return rangeRect(element, location: location, length: 0).flatMap(appKitRect)
+    }
+
+    private static func characterRect(_ element: AXUIElement, at location: Int) -> CGRect? {
+        rangeRect(element, location: location, length: 1)
+    }
+
+    /// Bounds in Quartz global coordinates (top-left origin) for a range, or nil when the app does not report them.
+    private static func rangeRect(_ element: AXUIElement, location: Int, length: Int) -> CGRect? {
+        var range = CFRange(location: location, length: length)
         guard let rangeValue = AXValueCreate(.cfRange, &range),
               let value = copyParameterized(element, kAXBoundsForRangeParameterizedAttribute, rangeValue),
               CFGetTypeID(value) == AXValueGetTypeID() else {
             return nil
         }
-        var quartz = CGRect.zero
-        guard AXValueGetValue(value as! AXValue, .cgRect, &quartz), quartz.height > 0 else {
+        var rect = CGRect.zero
+        guard AXValueGetValue(value as! AXValue, .cgRect, &rect), rect.height > 0 else {
             return nil
         }
+        return rect
+    }
+
+    /// True for a line break or for text that cannot be read, so the caller falls back to other geometry.
+    private static func isLineBreak(_ element: AXUIElement, at location: Int) -> Bool {
+        var range = CFRange(location: location, length: 1)
+        guard let rangeValue = AXValueCreate(.cfRange, &range),
+              let text = copyParameterized(element, kAXStringForRangeParameterizedAttribute, rangeValue) as? String else {
+            return true
+        }
+        return text.isEmpty || text == "\n" || text == "\r"
+    }
+
+    private static func appKitRect(_ quartz: CGRect) -> CGRect? {
         guard let primaryHeight = NSScreen.screens.first?.frame.height else {
             return nil
         }
