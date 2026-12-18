@@ -12,6 +12,7 @@ let package = Package(
     targets: [
         .target(
             name: "GlideCore",
+            exclude: ["README.md"],
             resources: [
                 .process("Resources"),
             ]
