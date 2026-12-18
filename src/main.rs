@@ -45,6 +45,11 @@ fn run() -> Result<ExitCode, Error> {
             write_stdout(&completion_protocol(completion))?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Predict => {
+            let engine = spell::SpellEngine::new();
+            engine.run_prediction_jsonl(io::stdin().lock(), io::stdout().lock())?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Exec { program, args } => {
             let status = live_mode::run(program, args)?;
             Ok(exit_code_for_child(status))
