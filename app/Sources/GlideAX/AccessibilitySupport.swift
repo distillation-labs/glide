@@ -55,6 +55,10 @@ enum AccessibilitySupport {
         return range
     }
 
+    static func stringValue(_ element: AXUIElement) -> String? {
+        copyAttribute(element, kAXValueAttribute) as? String
+    }
+
     @discardableResult
     static func setSelectedRange(_ element: AXUIElement, _ range: CFRange) -> Bool {
         var mutable = range
@@ -76,7 +80,22 @@ enum AccessibilitySupport {
         if !isLineBreak(element, at: location), let glyph = characterRect(element, at: location) {
             return appKitRect(CGRect(x: glyph.minX, y: glyph.minY, width: 0, height: glyph.height))
         }
-        return rangeRect(element, location: location, length: 0).flatMap(appKitRect)
+        return rangeRect(element, location: location, length: 0).flatMap(appKitRect) ?? textMarkerCaretRect(element)
+    }
+
+    /// Caret rect from text markers. Chromium and Electron fields return nothing for range bounds, but their
+    /// text-marker bounds track the caret. Only geometry is read here, never the text.
+    private static func textMarkerCaretRect(_ element: AXUIElement) -> CGRect? {
+        guard let marker = copyAttribute(element, "AXSelectedTextMarkerRange"),
+              let value = copyParameterized(element, "AXBoundsForTextMarkerRange", marker),
+              CFGetTypeID(value) == AXValueGetTypeID() else {
+            return nil
+        }
+        var rect = CGRect.zero
+        guard AXValueGetValue(value as! AXValue, .cgRect, &rect), rect.height > 0 else {
+            return nil
+        }
+        return appKitRect(rect)
     }
 
     private static func characterRect(_ element: AXUIElement, at location: Int) -> CGRect? {
