@@ -1,18 +1,17 @@
 //! GlideProbe: prints Accessibility, Input Monitoring, and focused-field diagnostics. Exits 0 without permissions.
 //!
-//! Usage: GlideProbe [--show-text] [--tap-seconds N]
-//!   --show-text     print the prefix text. Local debugging only. Off by default.
+//! Usage: GlideProbe [--tap-seconds N]
 //!   --tap-seconds   run a passive key tap for N seconds (1-60) and print key counts. Never consumes keys.
+//! Field text is never printed; only metadata and lengths are.
 
 import Foundation
 import GlideAX
 import GlideCore
 import GlideTap
 
-private let usage = "usage: GlideProbe [--show-text] [--tap-seconds N]\n"
+private let usage = "usage: GlideProbe [--tap-seconds N]\n"
 
 private struct Options {
-    var showText = false
     var tapSeconds: Int?
 }
 
@@ -21,8 +20,6 @@ private func parse(_ arguments: [String]) -> Options? {
     var index = 0
     while index < arguments.count {
         switch arguments[index] {
-        case "--show-text":
-            options.showText = true
         case "--tap-seconds":
             index += 1
             guard index < arguments.count, let seconds = Int(arguments[index]), (1...60).contains(seconds) else {
@@ -70,7 +67,7 @@ private func printStatus() {
     print("secure input enabled: \(yesNo(AccessibilityPermission.isSecureInputEnabled))")
 }
 
-private func printFocus(showText: Bool) {
+private func printFocus() {
     guard AccessibilityPermission.isTrusted else {
         print("focused field: unavailable (Accessibility not granted)")
         return
@@ -93,13 +90,10 @@ private func printFocus(showText: Bool) {
         print("caret rect: unknown")
     }
     guard let prefix = inspection.prefix else {
-        print("prefix: not read")
+        print("prefix bytes: not read")
         return
     }
     print("prefix bytes: \(prefix.utf8.count)")
-    if showText {
-        print("prefix text: \(prefix)")
-    }
 }
 
 private func runTap(seconds: Int) {
@@ -128,7 +122,7 @@ guard let options = parse(Array(CommandLine.arguments.dropFirst())) else {
 
 print("GlideProbe")
 printStatus()
-printFocus(showText: options.showText)
+printFocus()
 if let seconds = options.tapSeconds {
     runTap(seconds: seconds)
 }

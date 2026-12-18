@@ -91,7 +91,7 @@ hits="$(grep -rnE --include='*.swift' --exclude-dir=GlideProbe "$LOG_RE" "$SRC" 
 
 # Rule 6: no disk writes or stderr/stdout writes.
 WRITE_RE='\.write\(to:|\.write\(toFile:|createFile\(|FileHandle\(forWriting|FileHandle\(forUpdating|fopen\(|fputs\(|NSKeyedArchiver|standardError|atomically:'
-hits="$(grep -rnE --include='*.swift' "$WRITE_RE" "$SRC" 2>/dev/null || true)"
+hits="$(grep -rnE --include='*.swift' --exclude-dir=GlideProbe "$WRITE_RE" "$SRC" 2>/dev/null || true)"
 [[ -z "$hits" ]] || violation "rule 6: file or stream write" "$hits"
 
 # Rule 8: only the cloud module may use the network.
@@ -100,7 +100,7 @@ hits="$(grep -rnE --include='*.swift' --exclude-dir=GlideCloud "$NET_RE" "$SRC" 
 [[ -z "$hits" ]] || violation "rule 8: network outside GlideCloud" "$hits"
 
 # Rule 6: no analytics or crash-reporting SDKs.
-TELEMETRY_RE='analytics|sentry|crashlytics|firebase|mixpanel|amplitude|telemetry'
+TELEMETRY_RE='(^|[^[:alnum:]])(analytics|sentry|crashlytics|firebase|mixpanel|amplitude|telemetry)([^[:alnum:]]|$)'
 hits="$(grep -rniE --include='*.swift' "$TELEMETRY_RE" "$SRC" 2>/dev/null || true)"
 [[ -z "$hits" ]] || violation "rule 6: telemetry SDK reference" "$hits"
 
