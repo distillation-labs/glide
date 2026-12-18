@@ -12,7 +12,7 @@ GlideProbe [--show-text] [--tap-seconds N]
 - Prints the focused app's bundle ID, role, subrole, secure flag, caret rect, and prefix byte count.
   It reads nothing from a secure field, and nothing while secure input is enabled.
 - `--show-text` prints the prefix. Local debugging only; off by default. Never log or commit its output.
-- `--tap-seconds N` (1-60) runs a passive key tap and prints tab and other key counts. It never consumes keys.
+- `--tap-seconds N` (1-60) runs a passive key tap and prints tab, boundary, and other key counts. It never consumes keys.
 - Exits 0 whether or not permissions are granted. Exits 2 on bad arguments.
 - The probe ignores the app's allowlist. It is for explicit user commands in a terminal only.
 

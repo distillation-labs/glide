@@ -42,8 +42,8 @@ makes network calls, and the only user of `URLSession`.
 - The OpenAI Responses API has no `stop` parameter. Newline stopping is client-side only.
 - Model ids, the `temperature: 0` parameter (some newer models reject it), and the instruction text are
   unverified against live APIs.
-- Gating (cloud on, app allowlisted, secure field) is not enforced here. The caller must check it before
-  calling a provider.
+- Gating (cloud on, app allowlisted, secure field) is not enforced here. The engine adapter (`GlideApp`,
+  `CloudCompletionChain`) checks all three at send time, before any call reaches a provider.
 - The Keychain item ACL may prompt after re-signing or ad-hoc builds. Not verified on a signed build.
 - Tests use URLProtocol mocks. Nothing hits the network. The Keychain tests use a throwaway service name
   and remove their items.

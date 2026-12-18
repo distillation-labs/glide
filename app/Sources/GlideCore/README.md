@@ -11,7 +11,9 @@ policy, the tier-0 predictor, and the autocorrect policy. It imports only `Found
 - `FieldSnapshot`: `bundleID`, `prefix` (<= 256 UTF-8 bytes before the caret), `caretRect`, `isSecure`.
 - `FocusedTextReader`, `TextInserter`, `GhostRenderer`, `KeyHandler`, `CompletionProvider`: implemented
   by GlideAX, GlideOverlay, GlideCloud, and the shell. `GhostRenderer` may be called from any thread.
-- `KeyClass` (`.tab`, `.other`), `TapDecision` (`.consume`, `.passThrough`).
+- `KeyClass` (`.tab`, `.wordBoundary`, `.other`), `TapDecision` (`.consume`, `.passThrough`).
+  `.wordBoundary` is Space, Return, keypad Enter, or ASCII punctuation. The tap never consumes it.
+  (`.wordBoundary` was added after the freeze, for the autocorrect trigger. See the report.)
 
 ### `SuggestionController` (`KeyHandler`)
 
@@ -20,9 +22,10 @@ policy, the tier-0 predictor, and the autocorrect policy. It imports only `Found
 - `onFieldChanged(_ snapshot: FieldSnapshot?)`: tier 0 answers synchronously. Tier 1 starts after the
   debounce. An identical snapshot is ignored while a suggestion is pending or visible.
 - `updatePolicy(_:)`: replaces the gates and recomputes. Use it for the kill switch and settings changes.
+  Each call cancels in-flight cloud work, so callers should not repeat it for unchanged policies.
 - `cancel()`: clears the suggestion and forgets the field.
 - `handle(_ key: KeyClass) -> TapDecision`: `.tab` consumes and calls `onAccept(suffix)` only while a suggestion
-  is visible. Any other key dismisses and passes through.
+  is visible. `.wordBoundary` and `.other` dismiss and pass through.
 - `currentState: SuggestionState` (`.idle`, `.pending`, `.visible(String)`).
 
 Completion output is clamped by `CompletionClamp`: first line only, at most 16 tokens and 80 characters,
@@ -40,11 +43,22 @@ Empty output means no suggestion. Stale tier-1 results are dropped by generation
 ### `ContextBounder`
 
 - `boundedPrefix(_:maxBytes:)`: the last 256 UTF-8 bytes, moved forward to a scalar boundary.
+- `maxPrefixBytes` (256): the shared constant. The shell's cloud disclosure reads it.
 
 ### `KeyClassifier` and `KeyModifiers`
 
-- `classify(keyCode:modifiers:)`: only a plain Tab (key code 48) is `.tab`. Shift, Control, Option,
-  and Command with Tab are `.other`, so system shortcuts are not consumed.
+- `classify(keyCode:modifiers:producedText:)`:
+  - Only a plain Tab (key code 48) is `.tab`. Shift, Control, Option, and Command with Tab are `.other`, so
+    Shift-Tab and the Command-Tab switcher are never consumed.
+  - Space (49), Return (36), and keypad Enter (76) are `.wordBoundary`, with Shift allowed. Control, Option, and
+    Command make any key `.other`.
+  - Punctuation is a boundary only when `producedText` is one ASCII punctuation character. Punctuation key codes
+    move between keyboard layouts (on AZERTY one of them is a letter), so the produced text decides. Without it,
+    punctuation is `.other`.
+  - The apostrophe and underscore are word characters, not boundaries. Digits and non-ASCII characters are not
+    boundaries.
+- `isWordBoundaryCharacter(_:)` and `isWordBoundaryText(_:)`: the character rule above, for callers that already
+  hold a character.
 
 ### `Tier0Predictor` and `Tier0Table`
 
@@ -56,22 +70,27 @@ Empty output means no suggestion. Stale tier-1 results are dropped by generation
 ### `CorrectionPolicy` and `CorrectionPlan`
 
 - `trailingWord(in:)`: the ASCII word at the end of the prefix, not preceded by a letter, digit, or underscore.
-- `plan(prefix:suggest:) -> CorrectionPlan?`: `suggest` is the spellchecker lookup. It is called only for
-  Lower or Title words that are not protected terms. `plan.replacedCount` is the number of characters to
-  replace before the caret.
+- `plan(prefix:suggest:) -> CorrectionPlan?`: `suggest` is the spellchecker lookup. It is called only for Lower or
+  Title words that are not protected terms. `plan.replacedCount` is the number of characters to replace before
+  the caret.
+- `plan(prefix:candidates:) -> CorrectionPlan?`: the same, with a list of candidates. The first candidate that
+  passes the rules wins. At most `maximumCandidates` (16) are considered, so the spellchecker list is bounded
+  before any edit-distance work.
 - Rules: 3-64 ASCII letters and apostrophes with at least one letter. Protected technical terms are never
   corrected. Capitalization must match (Lower, Title, Upper). Mixed case is rejected. The edit distance
   must be 1 or 2 (Damerau-Levenshtein).
 
 ## Known gaps
 
-- Word-boundary autocorrect has no trigger. `KeyClass` is frozen as `.tab` and `.other`, so the shell or
-  platform must detect Space, Return, and punctuation and call `CorrectionPolicy.plan` itself. Requesting a
-  `KeyClass` case for boundaries is a shared-file request for the platform worker.
+- Word-boundary autocorrect is triggered by `.wordBoundary`. The engine adapter (GlideApp) applies the correction
+  after the boundary is in the field, because the tap sees the key before the app inserts it.
 - Cloud fallback (primary to secondary provider) belongs in GlideCloud. The controller sees one provider.
 - Tier 0 suggests a word without a trailing space, and has no context beyond the previous word.
-- `Tier0Predictor.bundled` calls `Bundle.module`. The packaged app must include `GlideCore_GlideCore.bundle`
-  in `Contents/Resources`. If it is missing, the SwiftPM accessor aborts at first use.
+- `Tier0Predictor.bundled` calls `Bundle.module`. The packaged app must include the SwiftPM resource bundle
+  (`Glide_GlideCore.bundle`, named after the package) in `Contents/Resources`. `scripts/build-app.sh` copies it.
+  If it is missing, the SwiftPM accessor aborts at first use.
 - `CorrectionPolicy` returns Bool and nil where the Rust policy returns error classes. Mixed-case matching
   pairs are rejected, which is stricter than `correction_policy.rs`.
 - `SuggestionController` does not log, and it does not classify cloud errors. GlideCloud owns error classes.
+- Dead keys (accent composition) are not checked. Their produced text is not verified on a real keyboard, so an
+  autocorrect could run on a dead-key press.
