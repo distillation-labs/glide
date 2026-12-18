@@ -1,12 +1,13 @@
 import Foundation
+import GlideCore
 
 /// The text shown before cloud completions are turned on (SPEC section 2, rule 4).
 ///
 /// It states which apps, which text, which provider, and what retention applies. Keep every
 /// claim here in step with the cloud module's behavior.
 struct CloudDisclosure: Equatable {
-    /// Upper bound on the text sent per request. Must match the core bound (256 UTF-8 bytes).
-    static let maxContextBytes = 256
+    /// Upper bound on the text sent per request. The core bound, so the disclosure and the code cannot drift.
+    static let maxContextBytes = ContextBounder.maxPrefixBytes
 
     let apps: [String]
     let primary: CloudProviderChoice

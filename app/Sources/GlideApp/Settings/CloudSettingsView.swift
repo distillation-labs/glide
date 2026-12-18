@@ -19,7 +19,7 @@ struct CloudSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             } footer: {
-                Text("Cloud sends at most 256 bytes before the cursor, only from allowed apps. Turning it off takes effect immediately.")
+                Text("Cloud sends at most \(CloudDisclosure.maxContextBytes) bytes before the cursor, only from allowed apps. Turning it off takes effect immediately.")
             }
 
             Section {

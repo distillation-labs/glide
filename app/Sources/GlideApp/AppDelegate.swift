@@ -7,8 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let controller = AppController(
             settings: AppSettings(),
-            engine: UnwiredEngine(),
-            keys: UnwiredKeyStore()
+            engine: GlideEngineAdapter(),
+            keys: KeychainKeyStore()
         )
         controller.start()
         self.controller = controller

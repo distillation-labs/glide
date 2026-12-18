@@ -3,8 +3,8 @@ import Combine
 
 /// Owns the shell's state and windows and connects them to the engine seam.
 ///
-/// Feature wiring (SPEC section 8) happens through `GlideEngine` and `APIKeyStoring`. Until those are
-/// backed by the feature modules, the shell runs its UI against placeholder implementations.
+/// Settings and permission changes are pushed to `GlideEngine`. The engine is the only place that reads fields,
+/// sends cloud requests, or inserts text.
 @MainActor
 final class AppController {
     private let settings: AppSettings
@@ -26,12 +26,22 @@ final class AppController {
     func start() {
         statusItem = StatusItemController(
             settings: settings,
+            cloudActivity: engine.cloudActivity,
             onToggleCloud: { [weak self] in self?.toggleCloudFromMenu() },
             onOpenAllowedApps: { [weak self] in self?.showSettings(tab: .allowedApps) },
             onOpenSettings: { [weak self] in self?.showSettings() }
         )
 
         settings.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.engine.apply(self.settings.engineConfiguration)
+            }
+            .store(in: &cancellables)
+
+        Publishers.CombineLatest(permissions.$accessibilityGranted, permissions.$inputMonitoringGranted)
+            .dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }

@@ -2,17 +2,20 @@ import AppKit
 import ApplicationServices
 import Combine
 import CoreGraphics
+import GlideAX
+import GlideTap
 
 /// Accessibility and Input Monitoring trust checks. These read only permission state, never field text.
+/// The checks come from the platform modules. The prompts stay here because they are user-facing.
 enum PermissionStatus {
     enum Pane {
         case accessibility
         case inputMonitoring
     }
 
-    static var accessibilityGranted: Bool { AXIsProcessTrusted() }
+    static var accessibilityGranted: Bool { AccessibilityPermission.isTrusted }
 
-    static var inputMonitoringGranted: Bool { CGPreflightListenEventAccess() }
+    static var inputMonitoringGranted: Bool { InputMonitoringPermission.isGranted }
 
     /// Shows the system Accessibility prompt when the app is not yet trusted.
     @discardableResult

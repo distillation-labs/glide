@@ -1,4 +1,5 @@
 import Foundation
+import GlideCloud
 
 /// Seam for Keychain-backed API keys.
 ///
@@ -14,28 +15,53 @@ protocol APIKeyStoring: AnyObject {
 }
 
 enum APIKeyStoreError: Error, LocalizedError {
-    case unavailable
+    case keychain(OSStatus)
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: return "Key storage is not connected in this build."
+        case .keychain(let status): return "Keychain error \(status)."
         }
     }
 }
 
-/// Placeholder store used until the cloud module is wired in. It holds nothing.
-@MainActor
-final class UnwiredKeyStore: APIKeyStoring {
-    // TODO(wiring): replace with the cloud module's Keychain-backed store.
-    var isAvailable: Bool { false }
+extension CloudProviderChoice {
+    var keyAccount: CloudKeyAccount {
+        switch self {
+        case .openAI: return .openAI
+        case .anthropic: return .anthropic
+        }
+    }
+}
 
-    func hasKey(for provider: CloudProviderChoice) -> Bool { false }
+/// Settings-window view of the Keychain-backed keys. Delegates to GlideCloud's store (service `app.glide.cloud`).
+/// Keys are never copied into shell state, and errors carry only the Security status code.
+@MainActor
+final class KeychainKeyStore: APIKeyStoring {
+    private let store: KeychainAPIKeyStore
+
+    init(store: KeychainAPIKeyStore = KeychainAPIKeyStore()) {
+        self.store = store
+    }
+
+    var isAvailable: Bool { true }
+
+    func hasKey(for provider: CloudProviderChoice) -> Bool {
+        store.apiKey(for: provider.keyAccount) != nil
+    }
 
     func saveKey(_ key: String, for provider: CloudProviderChoice) throws {
-        throw APIKeyStoreError.unavailable
+        do {
+            try store.setAPIKey(key, for: provider.keyAccount)
+        } catch let error as KeychainError {
+            throw APIKeyStoreError.keychain(error.status)
+        }
     }
 
     func deleteKey(for provider: CloudProviderChoice) throws {
-        throw APIKeyStoreError.unavailable
+        do {
+            try store.removeAPIKey(for: provider.keyAccount)
+        } catch let error as KeychainError {
+            throw APIKeyStoreError.keychain(error.status)
+        }
     }
 }

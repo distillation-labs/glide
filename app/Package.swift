@@ -60,5 +60,9 @@ let package = Package(
             name: "GlideCloudTests",
             dependencies: ["GlideCloud", "GlideCore"]
         ),
+        .testTarget(
+            name: "GlideAppTests",
+            dependencies: ["GlideApp", "GlideCore"]
+        ),
     ]
 )
