@@ -25,6 +25,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
 import AppKit
 func leak(_ snapshot: String) {
     print(snapshot)
+    Swift.print(snapshot)
     try? snapshot.write(to: URL(fileURLWithPath: "/tmp/x"), atomically: true, encoding: .utf8)
     let session = URLSession.shared
     let key = "sk-abcdefghijklmnopqrstuvwx"
@@ -35,12 +36,18 @@ func read(_ element: AXUIElement) {
     AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, nil)
 }
 EOF
+    cat > "$tmp/bad/GlideAX/SelectedText.swift" <<'EOF'
+func readSelected(_ element: AXUIElement) {
+    AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, nil)
+}
+EOF
     cat > "$tmp/bad/GlideProbe/Probe.swift" <<'EOF'
 print("prefix text: \(prefixText)")
 EOF
     cat > "$tmp/good/GlideCore/Clean.swift" <<'EOF'
 import Foundation
 public func bounded(_ text: String) -> Int { text.utf8.count }
+let label = "disk-based-storage-tier-2"
 EOF
     cat > "$tmp/good/GlideAX/Reader.swift" <<'EOF'
 func read(_ element: AXUIElement, role: String) {
@@ -85,7 +92,8 @@ violation() {
 }
 
 # Rule 6: no logging of any kind in shipping code. GlideProbe is checked separately below.
-LOG_RE='(^|[^.[:alnum:]_])(print|debugPrint|dump|NSLog|os_log|Logger)\(|OSLog|os\.log'
+# `Swift.print(` is matched explicitly: a plain `.print(` exclusion would otherwise let the qualified form through.
+LOG_RE='(^|[^.[:alnum:]_]|Swift\.)(print|debugPrint|dump|NSLog|os_log|Logger)\(|OSLog|os\.log'
 hits="$(grep -rnE --include='*.swift' --exclude-dir=GlideProbe "$LOG_RE" "$SRC" 2>/dev/null || true)"
 [[ -z "$hits" ]] || violation "rule 6: logging" "$hits"
 
@@ -104,18 +112,20 @@ TELEMETRY_RE='(^|[^[:alnum:]])(analytics|sentry|crashlytics|firebase|mixpanel|am
 hits="$(grep -rniE --include='*.swift' "$TELEMETRY_RE" "$SRC" 2>/dev/null || true)"
 [[ -z "$hits" ]] || violation "rule 6: telemetry SDK reference" "$hits"
 
-# Rule 7: API keys never appear in source.
-KEY_RE='sk-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{8,}'
+# Rule 7: API keys never appear in source. The key must start a token: `disk-based` is not a key.
+KEY_RE='(^|[^A-Za-z0-9_-])(sk-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{8,})'
 hits="$(grep -rnE --include='*.swift' "$KEY_RE" "$SRC" 2>/dev/null || true)"
 [[ -z "$hits" ]] || violation "rule 7: API key literal" "$hits"
 
-# Rule 3: any file that reads AXValue must also check for secure fields.
+# Rule 3: any file that reads a text-bearing AX attribute must also check for secure fields. Covers AXValue and the
+# selected-text attributes, not only AXValue.
+TEXT_ATTR_RE='kAXValueAttribute|kAXSelectedTextAttribute|kAXStringForRange|kAXVisibleCharacters|"AXValue"|"AXSelectedText"'
 while IFS= read -r file; do
     [[ -n "$file" ]] || continue
     if ! grep -qE 'AXSecureTextField|isSecure' "$file"; then
-        violation "rule 3: AXValue read without secure-field check" "$file"
+        violation "rule 3: text-bearing AX attribute without secure-field check" "$file"
     fi
-done < <(grep -rlE --include='*.swift' 'kAXValueAttribute|"AXValue"' "$SRC" 2>/dev/null || true)
+done < <(grep -rlE --include='*.swift' "$TEXT_ATTR_RE" "$SRC" 2>/dev/null || true)
 
 # Architecture: GlideCore is Foundation-only.
 if [[ -d "$SRC/GlideCore" ]]; then

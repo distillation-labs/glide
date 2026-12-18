@@ -42,6 +42,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/Glide"
 cp "$RESOURCES/Info.plist" "$APP/Contents/Info.plist"
 
+# SwiftPM resource bundles (GlideCore's tier-0 table) must sit in Contents/Resources, where Bundle.module looks.
+while IFS= read -r -d '' bundle; do
+    cp -R "$bundle" "$APP/Contents/Resources/"
+done < <(find "$BIN_DIR" -maxdepth 1 -name '*.bundle' -print0)
+
 # Copy any additional resources (icons, assets) placed beside the plist and entitlements.
 while IFS= read -r -d '' resource; do
     cp "$resource" "$APP/Contents/Resources/"
