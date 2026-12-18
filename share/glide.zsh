@@ -11,6 +11,7 @@ typeset -ga _GLIDE_MESSAGE_STARTS=()
 typeset -ga _GLIDE_MESSAGE_ENDS=()
 typeset -ga _GLIDE_MESSAGE_ORIGINALS=()
 typeset -ga _GLIDE_MESSAGE_REPLACEMENTS=()
+typeset -gA _GLIDE_TAB_FALLBACKS
 
 # Keep one complete check result so repeated widget actions do not invoke Glide again.
 typeset -g _GLIDE_CACHE_VALID=0
@@ -394,6 +395,90 @@ _glide_space() {
   _glide_run_check "$BUFFER"
 }
 
+# Resolve only bindkey's plain widget form; quoted macro bodies are not widgets.
+_glide_tab_resolve_binding() {
+  local keymap="$1"
+  local binding
+  local widget_name
+  local binding_re='^"\^I" ([A-Za-z0-9_.:-]+)$'
+
+  binding="$(builtin bindkey -M "$keymap" '^I' 2>/dev/null)" || return 1
+  [[ "$binding" =~ $binding_re ]] || return 1
+  widget_name="${match[1]}"
+  [[ "$widget_name" != glide-tab && "$widget_name" != undefined-key ]] || return 1
+  zle -la "$widget_name" >/dev/null 2>&1 || return 1
+  REPLY="$widget_name"
+}
+
+# Leave non-insertion maps alone, especially completion's menuselect map.
+_glide_tab_keymap_is_editable() {
+  local keymap="$1"
+
+  case "$keymap" in
+    menuselect|.safe|command|isearch|vicmd|viopp|visual)
+      return 1
+      ;;
+  esac
+  [[ "$keymap" =~ '^[A-Za-z0-9_.:-]+$' ]]
+}
+
+# Install only where the current Tab binding is a registered widget.
+_glide_setup_tab_bindings() {
+  local -a keymaps=()
+  local -a maps_to_bind=()
+  local keymap
+  local saved_widget
+
+  keymaps=("${(@f)$(builtin bindkey -l 2>/dev/null)}")
+  for keymap in "${keymaps[@]}"; do
+    _glide_tab_keymap_is_editable "$keymap" || continue
+    if _glide_tab_resolve_binding "$keymap"; then
+      saved_widget="$REPLY"
+      _GLIDE_TAB_FALLBACKS[$keymap]="$saved_widget"
+      maps_to_bind+=("$keymap")
+    elif [[ "$(builtin bindkey -M "$keymap" '^I' 2>/dev/null)" == '"^I" glide-tab' ]] \
+      && [[ -n "${_GLIDE_TAB_FALLBACKS[$keymap]-}" ]]; then
+      # Re-sourcing must retain Glide's original target, not save its wrapper.
+      maps_to_bind+=("$keymap")
+    fi
+  done
+
+  zle -N glide-tab _glide_tab
+  for keymap in "${maps_to_bind[@]}"; do
+    builtin bindkey -M "$keymap" '^I' glide-tab
+  done
+}
+
+# Public restore hook: run `glide-unload-tab-bindings` to stop intercepting Tab.
+# Restore only captured editable maps that still point at Glide's wrapper, so a
+# later user or plugin binding wins. The namespaced ZLE widget stays registered
+# for safe re-sourcing and is no longer bound by Glide after a successful restore.
+glide-unload-tab-bindings() {
+  local keymap
+  local saved_widget
+  local -i restore_status=0
+
+  for keymap in "${(@k)_GLIDE_TAB_FALLBACKS}"; do
+    _glide_tab_keymap_is_editable "$keymap" || continue
+    saved_widget="${_GLIDE_TAB_FALLBACKS[$keymap]-}"
+    [[ -n "$saved_widget" ]] || continue
+    [[ "$(builtin bindkey -M "$keymap" '^I' 2>/dev/null)" == '"^I" glide-tab' ]] || continue
+    builtin bindkey -M "$keymap" '^I' "$saved_widget" || restore_status=1
+  done
+
+  _GLIDE_TAB_FALLBACKS=()
+  return "$restore_status"
+}
+
+# Delegate with ZLE's widget-context option so the saved widget sees itself.
+_glide_delegate_tab() {
+  local keymap="${KEYMAP-main}"
+  local fallback_widget="${_GLIDE_TAB_FALLBACKS[$keymap]-}"
+
+  [[ -n "$fallback_widget" ]] || return 1
+  zle "$fallback_widget" -w
+}
+
 _glide_cache_completion_result() {
   _GLIDE_COMPLETION_CACHE_VALID=1
   _GLIDE_COMPLETION_CACHE_BIN="$GLIDE_BIN"
@@ -582,7 +667,7 @@ _glide_tab() {
     fi
 
     _glide_apply_suggest_completion "$_GLIDE_CHECK_OUTPUT" && return 0
-    zle expand-or-complete
+    _glide_delegate_tab
     return $?
   fi
 
@@ -598,7 +683,7 @@ _glide_tab() {
   fi
 
   _glide_complete_prefix && return 0
-  zle expand-or-complete
+  _glide_delegate_tab
 }
 
 _glide_enter() {
@@ -607,9 +692,8 @@ _glide_enter() {
 }
 
 zle -N glide-space _glide_space
-zle -N glide-tab _glide_tab
 zle -N glide-enter _glide_enter
 
 bindkey ' ' glide-space
-bindkey '^I' glide-tab
+_glide_setup_tab_bindings
 bindkey '^M' glide-enter
