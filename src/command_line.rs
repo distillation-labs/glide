@@ -5,12 +5,13 @@ use std::ffi::OsString;
 use crate::diagnostics::{Error, UsageError};
 
 /// Human-readable command-line and output-protocol reference.
-pub(crate) const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide suggest --text \"...\"\n  glide complete --prefix \"...\" [--context \"...\"]\n  glide exec <program> [args...]\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n\nSUGGEST OUTPUT:\n  Correction protocol when a fix is found; otherwise COMPLETION <full word>\n\nCOMPLETE OUTPUT:\n  COMPLETION <full word>\n";
+pub(crate) const HELP_TEXT: &str = "Glide\n\nUSAGE:\n  glide help\n  glide check --text \"...\"\n  glide suggest --text \"...\"\n  glide complete --prefix \"...\" [--context \"...\"]\n  glide predict --jsonl-v1\n  glide exec <program> [args...]\n\nINTERNAL PREDICTION PROTOCOL:\n  Private JSONL v1 stdio transport for adapters; not a general user text command.\n\nCHECK OUTPUT:\n  MESSAGE <original> <replacement> <start> <end>\n  APPLY <corrected text>\n  APPLY64 <base64-encoded corrected text>\n\nSUGGEST OUTPUT:\n  Correction protocol when a fix is found; otherwise COMPLETION <full word>\n\nCOMPLETE OUTPUT:\n  COMPLETION <full word>\n";
 
 /// A validated top-level Glide command.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Command {
     Help,
+    Predict,
     Complete {
         prefix: String,
         context: Option<String>,
@@ -47,9 +48,37 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
         }
         "check" => parse_check(args),
         "complete" => parse_complete(args),
+        "predict" => parse_predict(args),
         "suggest" => parse_suggest(args),
         "exec" => parse_exec(args),
         _ => Err(Error::Usage(UsageError::UnknownCommand(command))),
+    }
+}
+
+fn parse_predict(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error> {
+    let mut protocol_flag_seen = false;
+
+    for arg in args {
+        let arg = arg
+            .into_string()
+            .map_err(|_| Error::Usage(UsageError::InvalidUtf8("option flag")))?;
+        match arg.as_str() {
+            "--jsonl-v1" if protocol_flag_seen => {
+                return Err(Error::Usage(UsageError::UnknownArgument(String::from(
+                    "--jsonl-v1 (duplicate)",
+                ))));
+            }
+            "--jsonl-v1" => protocol_flag_seen = true,
+            _ => return Err(Error::Usage(UsageError::UnknownArgument(arg))),
+        }
+    }
+
+    if protocol_flag_seen {
+        Ok(Command::Predict)
+    } else {
+        Err(Error::Usage(UsageError::UnknownArgument(String::from(
+            "--jsonl-v1 is required",
+        ))))
     }
 }
 
@@ -216,6 +245,38 @@ mod tests {
         assert_usage_error(
             parse(args(&["suggest", "--unknown"])),
             UsageError::UnknownArgument(String::from("--unknown")),
+        );
+    }
+
+    #[test]
+    fn parses_predict_jsonl_v1_protocol_command() {
+        assert_eq!(
+            parse(args(&["predict", "--jsonl-v1"])).unwrap(),
+            Command::Predict
+        );
+    }
+
+    #[test]
+    fn predict_requires_exactly_one_jsonl_v1_flag() {
+        assert_usage_error(
+            parse(args(&["predict"])),
+            UsageError::UnknownArgument(String::from("--jsonl-v1 is required")),
+        );
+        assert_usage_error(
+            parse(args(&["predict", "--jsonl-v1", "--jsonl-v1"])),
+            UsageError::UnknownArgument(String::from("--jsonl-v1 (duplicate)")),
+        );
+    }
+
+    #[test]
+    fn predict_rejects_unknown_and_trailing_arguments() {
+        assert_usage_error(
+            parse(args(&["predict", "--unknown"])),
+            UsageError::UnknownArgument(String::from("--unknown")),
+        );
+        assert_usage_error(
+            parse(args(&["predict", "--jsonl-v1", "extra"])),
+            UsageError::UnknownArgument(String::from("extra")),
         );
     }
 
