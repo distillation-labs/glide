@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Glide is a direct-download app, not sandboxed. Accessibility and Input Monitoring are TCC grants,
+	     not entitlements. Hardened runtime is applied at signing time by scripts/build-app.sh. -->
+</dict>
+</plist>
