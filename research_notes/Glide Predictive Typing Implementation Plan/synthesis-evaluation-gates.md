@@ -1,0 +1,64 @@
+# Predictive Typing Evaluation Gates — Implementation Synthesis
+
+## Decision summary
+
+Use the repository's byte, protocol, input-forwarding, and PTY lifecycle contracts as zero-tolerance invariants. Evaluate correction and prediction separately. Treat **99.5% precision, 100 ms p95 suggestion availability, and 5 ms p95 added input-forwarding latency as unvalidated hypotheses**, not established research standards or measured Glide results. Do not claim user benefit from offline scores; that requires a desktop study on the actual presentation surface.
+
+Evidence/proposal distinction: the evaluation review says external work supports *which outcomes to measure*, but does not establish terminal-specific thresholds (evaluation.md §§1, 3). The roadmap and numeric values are Glide proposals (Strategy §§3, 5; evaluation.md §3).
+
+## Hard acceptance invariants
+
+These are behavior contracts, not statistical targets. Keep them mandatory in CI/release regression tests; never trade them for quality or speed.
+
+| Invariant | Testable acceptance criterion | Phase / surface |
+|---|---|---|
+| Protocol and edits | Empty output remains no correction. Reject malformed, mismatched, stale, out-of-range, oversized, or invalid-boundary responses without mutation. Apply `APPLY64` only after all records and the exact original buffer validate. Offsets remain original-input UTF-8 byte offsets with exclusive ends. | Phase 1 protocol/unit/property tests; maintain existing CLI/Zsh protocol tests. |
+| Input fidelity and PTY lifecycle | Every non-consumed byte reaches the child exactly once; an accepted edit appears exactly once. Preserve output, exit status, terminal restoration, PID identity checks, and deadline-bounded cleanup on error, signal, and descendant paths. Unknown/incomplete input invalidates tracking conservatively. | Existing PTY paths and any PTY changes; replay plus real macOS PTY lifecycle tests. |
+| Prediction behavior | Suggestions are display-only and never execute or silently insert. Reject stale buffer/cursor/range snapshots. Consume an acceptance key only for a currently visible, validated candidate; otherwise preserve the previous shell/widget/child behavior. | Phase 2 ZLE adapter; do not implement a generic PTY overlay without authoritative buffer ownership. |
+| Bounded work | Bound candidates, response size, memory, processing, waits, and cleanup. Unsupported or over-limit inputs abstain or fail in a controlled way; never apply ranges to truncated/different input. | Phase 1 protocol/policy tests; repeat at every added backend/adapter. |
+| Protected input | Known protected/ambiguous command, code, path, flag, URL, identifier, quoted, and shell-syntax fixtures are not automatically mutated; unsupported live input passes through and invalidates tracking. | Phase 1 fixture gate and Phase 2 real-surface regression tests. This is a conservative product invariant for the supported/protected slices, not proof that every possible command is safe. |
+| Privacy, if local-first remains the product promise | No prompt text in CI or ordinary telemetry; user-local state remains local absent explicit export; opt-out/reset/delete actually clear it; no real secrets in fixtures. | Phase 3 persistence, log/file/network/crash-path tests. Secret-pattern scans are defense-in-depth, not the privacy boundary. |
+
+The detailed mandatory regression matrix is evaluation.md §3, “Required regression matrix”; repository-critical contracts and verification commands are in `AGENTS.md` §§“Critical Contracts” and “Verification”.
+
+## Proposed numeric gates — require product approval and validation
+
+| Hypothesis / metric | Measurement and data | Phase that can establish it | Status and decision |
+|---|---|---|---|
+| **99.5% automatic-correction precision** | Exact correctness among *automatic edits*, with a one-sided 95% lower confidence bound; additionally report correction recall/coverage and false changes per clean token and prompt, with prompt-family/protected-slice breakdowns. Use a frozen, reviewed test set: synthetic clean prompts and seeded typos, plus only separately reported, license-cleared public/contextual data. Split by source/template/near-duplicate group. | Phase 1 deterministic offline evaluation; freeze policy/threshold before opening the held-out set. | **Unvalidated proposal, not a standard.** The Strategy suggests a reviewed 1,000-token set (Strategy §5); evaluation.md §3 instead notes that roughly 600 *independent automatic decisions with zero errors* are needed for the approximate 95% upper error bound of 0.5%. These are not interchangeable sample counts: 1,000 tokens may yield far fewer automatic edits, and related synthetic examples reduce effective sample size. Define sample unit as automatic decisions, use grouped confidence intervals, and calculate exact bounds if errors occur. Obtain product approval for tolerated risk. |
+| **≤100 ms p95 suggestion availability** | End-to-end eligible-trigger/snapshot-to-visible-and-usable latency; report p50/p95/p99, cold/warm, debounce separately and included in perceived total, input length, OS/device/model/cache. For ZLE, measure key-to-visible preview in a virtual TTY against no-plugin baseline; unit lookup time is insufficient. | Phase 0 feasibility baseline; Phase 2 actual ZLE preview instrumentation and target-Mac measurement. Repeat for any later adapter/model. | **Unvalidated hypothesis.** Apple's cited <100 ms guidance is for synchronous discrete-interaction work, not a Glide typing SLO; continuous typing has a different frame-time context (evaluation.md §3). Validate against target hardware and user experience before treating it as a release ceiling. |
+| **≤5 ms p95 added input-forwarding latency** | Matched no-predictor versus predictor measurement of key/input arrival to child/surface forwarding, separately from trigger-to-visible suggestion latency. Report p50/p95/p99 and test normal, burst, paste, and worker-busy conditions. | Phase 0 establishes baseline/method; Phase 2 measures the real integration. PTY and ZLE are distinct surfaces and need distinct baselines. | **Unvalidated hypothesis**, not a universal perception threshold. Do not conflate this with suggestion-computation latency or use one surface's measurement as the other's result. |
+| CPU, RSS, startup/load time, model/cache footprint | Cold/warm startup, idle/active CPU and peak RSS on a declared minimum supported Mac; report model/download size and optional energy. | Phase 0 establishes baseline; Phase 4 model comparison; any model release. | **No numeric budget exists in the evidence.** Product must declare minimum hardware and hard resource/download limits before approving a model path; do not ship with “budget TBD” (evaluation.md §3). |
+
+The strategy's 1,000-token proposal and evaluation's confidence-bound framing need an explicit resolution in the implementation plan: keep the frozen fixture set, but size/qualify the precision evidence using the number and independence of reviewed *automatic edits*, not total corpus tokens. Never claim universal safety from this finite test.
+
+## Metrics, sources, and phase ownership
+
+| Metric family | What to report / how measured | Dataset or evidence source | Phase / classification |
+|---|---|---|---|
+| Correction quality and clean-text harm | Detection precision/recall/F1; exact replacement precision, top-1 accuracy, sentence accuracy, CER/WER; correction coverage; false changes per clean token and prompt; confidence intervals and strata. | Versioned clean stability set and controlled typo set; supplementary license-cleared typo/context corpora reported separately. Synthetic command/code/path/identifier and rare-valid-word negatives are required. No reviewed public corpus is representative of terminal-AI prompts (evaluation.md §2, §§2–3 gaps). | Phase 1 offline mandatory release evidence for correction changes; numeric risk/coverage limit is a product decision, not a CI universal. |
+| Prediction ranking and fidelity | Precision@1/@3, MRR or multiple-reference acceptable-continuation accuracy; typed-prefix preservation, token-boundary/syntax validity, stale-result and abstention coverage. | Hand-reviewed synthetic prompt/phrase pairs with multiple valid continuations; separate shell-prefix task; protected-syntax/mixed-text fixture slice. Do not infer acceptability from NL2Bash or single-reference exact match. | Phase 1 deterministic baseline; Phase 2 adapter regression tests. Offline ranking is not user utility. |
+| Interaction utility | Eligible rendered impressions; accepted-and-retained, accepted-but-modified, undo/revert, dismissal/typing-through, time to accept/reject, net saved keystrokes after acceptance and repair, task time, final-text errors; report per user/profile. | Consent-based controlled desktop comparison with no-suggestion/current Glide baseline. Count impression only when rendered for a buffer revision; define retention observation point in advance. No terminal acceptance/undo dataset exists (evaluation.md §§2–3). | Phase 2 pilot/rollout experiment; Phase 4 comparison for new models. **Not a CI gate and no acceptance-rate target is supported.** |
+| Responsiveness/resources | Trigger-to-visible and input-forwarding distributions, cold/warm; stale-result rate; CPU/RSS/startup/load/model size on declared hardware. | Instrumented ZLE virtual-TTY and real supported Mac; matched baseline. Public studies/Apple guidance inform measurement only, not Glide targets. | Phase 0 baseline, Phase 2 launch instrumentation; Phase 4 model comparison. Numeric gates remain proposals pending validation. |
+| Personalization | Per-profile delta versus non-personalized baseline; explicit accept/reject/undo signal effects, regression, reset/delete/opt-out behavior. | Synthetic chronological profiles and separate explicitly opted-in, user-local reviewed fixtures; never pool local fixtures into a population claim. | Phase 3. Privacy/control tests are mandatory if feature ships; population benefit is an experiment. |
+
+Dataset construction/provenance, split rules, metric definitions, privacy handling, and study denominators are specified in evaluation.md §2. Keep CI deterministic and synthetic by default; review item-level rights before using or redistributing public material.
+
+## Mandatory tests versus rollout/experiment evidence
+
+**Mandatory before merge/release for affected code:** malformed and oversized protocol; exact `APPLY64`/byte-offset validation; stale/out-of-order and cursor/selection invalidation; acceptance/no-result key fallback; Unicode and unknown-input passthrough; protected syntax; bounded work; PTY byte fidelity, exit/signal/descendant cleanup and terminal restoration; privacy persistence controls when personalization ships. Use the full fixture matrix in evaluation.md §3. Also run the narrowest test first, then the `AGENTS.md` repository gates (`cargo fmt --check`, `cargo test --locked`, `cargo clippy --all-targets -- -D warnings`, Zsh syntax/protocol tests, and `git diff --check`); PTY lifecycle changes require real PTY exercises.
+
+**Rollout/experiment evidence, not deterministic CI assertions:** whether prediction improves task time/net effort, retained acceptance, user satisfaction, and per-user/profile outcomes; whether 100/5 ms are suitable perceived limits; and any population claim from local opt-in data. Pre-register study outcomes and guardrails, report confidence intervals and regressions, and compare on the actual target surface. An acceptance percentage alone is not a quality pass.
+
+## Unresolved criteria to settle in the implementation plan
+
+1. Select the first authoritative surface: the Strategy recommends ZLE `POSTDISPLAY`; generic `glide exec` observes PTY bytes rather than the child's actual editable buffer (Strategy §§3–4; evaluation.md §3). Scope preview/stale-snapshot gates to that surface.
+2. Resolve the 99.5% sample-unit inconsistency described above and set clean-prompt false-change and protected-slice criteria; neither has a validated universal numeric limit.
+3. Declare target Mac/OS, whether 100/5 ms are initial ceilings or measured goals, and CPU/RSS/model-size budgets. Separate ZLE display latency from PTY forwarding latency.
+4. Define a consented desktop protocol and minimum evidence for user-benefit claims. Public spelling, keyboard, and email studies are metric precedents, not terminal-prompt or Glide outcome evidence (evaluation.md §§1–3; Strategy §5).
+
+## Source map
+
+- `research_notes/Glide Predictive Typing Implementation Plan/evaluation.md`: §1 evidence limits; §2 datasets/metrics/privacy; §3 gate statuses, regression matrix, and open budget/sample gaps.
+- `reports/Glide Predictive Typing Strategy.md`: §3 staged implementation increments; §§4–5 interaction, privacy, and proposed quality/latency figures.
+- `AGENTS.md`: “Critical Contracts”, “Verification”, and “Change Boundaries”.
