@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: zsh -n share/glide.zsh && zsh -n tests/zsh_protocol.zsh && zsh -f tests/zsh_protocol.zsh
+      - name: Build universal binary
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p dist
+          lipo -create target/aarch64-apple-darwin/release/glide target/x86_64-apple-darwin/release/glide -output dist/glide
+          chmod +x dist/glide
+          tar -czf "dist/glide-${GITHUB_REF_NAME}-macos.tar.gz" -C dist glide
+      - name: Source tarball
+        run: git archive --format=tar.gz --prefix="glide-${GITHUB_REF_NAME#v}/" -o "dist/glide-${GITHUB_REF_NAME#v}-source.tar.gz" HEAD
+      - run: cd dist && shasum -a 256 glide-*.tar.gz > checksums.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
