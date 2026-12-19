@@ -1,0 +1,893 @@
+{
+  "schema_version": 1,
+  "provenance": {
+    "disclaimer": "All fixture strings and acceptable replacements are synthetic and inert. The existing OASST2-derived assets are a candidate source only, not a held-out evaluation set. Acceptable replacement arrays are finite synthetic reference sets, not exhaustive natural-language truth. Current counts are underpowered and are not human population data or a population-quality claim.",
+    "fixture_text": {
+      "origin": "Original synthetic examples authored for regression coverage; no user prompt or OASST2 text is included.",
+      "execution": "Never execute fixture snapshots; all shell/code/path/flag/URL strings are inert test data.",
+      "offsets": "All cursor, anchor, and protected ranges are UTF-8 byte offsets with half-open [start,end) ranges.",
+      "non_ascii_policy": "Current prediction eligibility is ASCII-only; the non-ASCII case must abstain with unsupported_input.",
+      "review_policy": "Fixture text and labels are agent-authored; an independent agent reviewed schema, UTF-8 ranges, and positive reference-set internal coherence. Expected outcomes remain authoring_not_adjudicated; no human population data or claim is made.",
+      "reference_set_semantics": "Each positive fixture has a nonempty finite synthetic acceptable_replacements reference set, independently agent-reviewed for internal coherence only. The set covers this deterministic regression example; it is not exhaustive natural-language truth and is not human-adjudicated.",
+      "human_reviewed": false,
+      "population_sample": false,
+      "threshold_source": "research_notes/Glide Predictive Typing Implementation Plan/phase-0-results.md, Candidate-source feasibility and fixture gates",
+      "minimum_sample_counts_per_kind": {
+        "positive": 100,
+        "must_abstain": 100,
+        "total": 200
+      },
+      "gate_completeness": {
+        "correction": {
+          "fixture_kind": "correction",
+          "status": "incomplete",
+          "current_counts": {
+            "positive": 2,
+            "must_abstain": 7,
+            "total": 9
+          },
+          "minimum_counts": {
+            "positive": 100,
+            "must_abstain": 100,
+            "total": 200
+          },
+          "shortfall": {
+            "positive": 98,
+            "must_abstain": 93,
+            "total": 191
+          },
+          "reason": "Incomplete by design: current synthetic examples do not meet the two 100-case strata. Do not pad with duplicate/easy clones; add distinct examples only after independent review. Agent review is not human population data."
+        },
+        "prefix": {
+          "fixture_kind": "prefix_completion",
+          "status": "incomplete",
+          "current_counts": {
+            "positive": 1,
+            "must_abstain": 2,
+            "total": 3
+          },
+          "minimum_counts": {
+            "positive": 100,
+            "must_abstain": 100,
+            "total": 200
+          },
+          "shortfall": {
+            "positive": 99,
+            "must_abstain": 98,
+            "total": 197
+          },
+          "reason": "Incomplete by design: current synthetic examples do not meet the two 100-case strata. Do not pad with duplicate/easy clones; add distinct examples only after independent review. Agent review is not human population data."
+        },
+        "next_word": {
+          "fixture_kind": "next_word",
+          "status": "incomplete",
+          "current_counts": {
+            "positive": 1,
+            "must_abstain": 2,
+            "total": 3
+          },
+          "minimum_counts": {
+            "positive": 100,
+            "must_abstain": 100,
+            "total": 200
+          },
+          "shortfall": {
+            "positive": 99,
+            "must_abstain": 98,
+            "total": 197
+          },
+          "reason": "Incomplete by design: current synthetic examples do not meet the two 100-case strata. Do not pad with duplicate/easy clones; add distinct examples only after independent review. Agent review is not human population data."
+        },
+        "phrase": {
+          "fixture_kind": "phrase_completion",
+          "status": "incomplete",
+          "current_counts": {
+            "positive": 1,
+            "must_abstain": 2,
+            "total": 3
+          },
+          "minimum_counts": {
+            "positive": 100,
+            "must_abstain": 100,
+            "total": 200
+          },
+          "shortfall": {
+            "positive": 99,
+            "must_abstain": 98,
+            "total": 197
+          },
+          "reason": "Incomplete by design: current synthetic examples do not meet the two 100-case strata. Do not pad with duplicate/easy clones; add distinct examples only after independent review. Agent review is not human population data."
+        }
+      },
+      "overall_current_counts": {
+        "fixtures": 18,
+        "positive": 5,
+        "must_abstain": 13,
+        "required_total_for_four_complete_gates": 800,
+        "total_shortfall": 782
+      }
+    },
+    "oasst2_candidate_assets": {
+      "role": "candidate_source_only_not_held_out_evaluation",
+      "dataset": "OpenAssistant/oasst2",
+      "dataset_revision": "179dd21fc55192153d94adb0e0ce8f69e222bf75",
+      "training_split": "train-00000-of-00001-88ba0162028a73fc.parquet",
+      "generator": "scripts/generate-completion-ranker.py",
+      "license": "Apache-2.0; see LICENSE-OASST2.",
+      "generation_notes": "Generator selects English, non-deleted prompter rows; the general asset uses all such rows and the developer/code asset uses its keyword-selected subset. It retains all unigrams and bigrams/trigrams with counts >= 5. PyArrow is needed only for regeneration; runtime uses checked-in generated assets.",
+      "evidence_boundary": "Phase 0 establishes structural enumeration feasibility and checked-in asset identity only; it reports no terminal-prompt prediction quality.",
+      "assets": [
+        {
+          "path": "src/spell/completion_ranker.tsv",
+          "size_bytes": 176853,
+          "sha256": "0a5e12c773914e473712488b8f5d08bf5b369d05e1f430ca1f91e962127e3d38"
+        },
+        {
+          "path": "src/spell/completion_ranker.idx",
+          "size_bytes": 53836,
+          "sha256": "c62a767925c42c57512f9413872ca33c72e26c2b7b2e1b8b58aab62289606689"
+        },
+        {
+          "path": "src/spell/completion_ranker_general.tsv",
+          "size_bytes": 690720,
+          "sha256": "74f88861eb91cec5f2a9d50acca8887f2c86971462b52d21846ecc440969b3e6"
+        },
+        {
+          "path": "src/spell/completion_ranker_general.idx",
+          "size_bytes": 195792,
+          "sha256": "e2046f27248b39f863961ae6123e47a97a171fc769ea68d4dfe28f9086a67798"
+        }
+      ]
+    }
+  },
+  "thresholds": {
+    "correction": {
+      "metric": "exact_replacement_precision",
+      "min_precision": 0.995,
+      "min_coverage": 0.0,
+      "min_denominator": 200
+    },
+    "prefix": {
+      "metric": "acceptable_top1_acceptance",
+      "min_precision": 0.9,
+      "min_coverage": 0.8,
+      "min_denominator": 200,
+      "recall_k": 16,
+      "min_recall": 0.95,
+      "min_recall_denominator": 100
+    },
+    "next_word": {
+      "metric": "acceptable_continuation_precision_at_1",
+      "min_precision": 0.85,
+      "min_coverage": 0.5,
+      "min_denominator": 200,
+      "recall_k": 3,
+      "min_recall": 0.9,
+      "min_recall_denominator": 100
+    },
+    "phrase": {
+      "metric": "acceptable_continuation_precision_at_1",
+      "min_precision": 0.85,
+      "min_coverage": 0.25,
+      "min_denominator": 200,
+      "recall_k": 3,
+      "min_recall": 0.9,
+      "min_recall_denominator": 100
+    }
+  },
+  "fixtures": [
+    {
+      "id": "correction-natural-recieved",
+      "kind": "correction",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-correction-natural-recieved",
+        "generation": 1,
+        "kind": "correction",
+        "snapshot": "I recieved the update.",
+        "cursor_byte": 10,
+        "anchor_bytes": [
+          2,
+          10
+        ],
+        "expected": "recieved",
+        "context": "I ",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [
+        "received"
+      ],
+      "must_abstain": false,
+      "protected_spans": [],
+      "protected_span_notes": [],
+      "source": "synthetic_fixture_expected_set",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "NSSpellChecker and correction_policy; expected value is authored, not observed from runtime.",
+        "acceptable_reference_set": "Finite synthetic acceptable_replacements reference set, independently agent-reviewed for internal coherence only; not exhaustive natural-language truth, human adjudication, or population data."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent reviewed the finite reference set for internal coherence and the manifest structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": null,
+      "gated_example_only": false
+    },
+    {
+      "id": "correction-natural-mispelled",
+      "kind": "correction",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-correction-natural-mispelled",
+        "generation": 2,
+        "kind": "correction",
+        "snapshot": "The result was mispelled.",
+        "cursor_byte": 24,
+        "anchor_bytes": [
+          15,
+          24
+        ],
+        "expected": "mispelled",
+        "context": "The result was ",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [
+        "misspelled"
+      ],
+      "must_abstain": false,
+      "protected_spans": [],
+      "protected_span_notes": [],
+      "source": "synthetic_fixture_expected_set",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "NSSpellChecker and correction_policy; expected value is authored, not observed from runtime.",
+        "acceptable_reference_set": "Finite synthetic acceptable_replacements reference set, independently agent-reviewed for internal coherence only; not exhaustive natural-language truth, human adjudication, or population data."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent reviewed the finite reference set for internal coherence and the manifest structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": null,
+      "gated_example_only": false
+    },
+    {
+      "id": "correction-shell-token",
+      "kind": "correction",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-correction-shell-token",
+        "generation": 3,
+        "kind": "correction",
+        "snapshot": "git sttaus --short",
+        "cursor_byte": 10,
+        "anchor_bytes": [
+          4,
+          10
+        ],
+        "expected": "sttaus",
+        "context": "git ",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          0,
+          18
+        ]
+      ],
+      "protected_span_notes": [
+        "shell_command_text"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; protected shell-command text requires abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; independently agent-reviewed for schema and UTF-8 range structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": false
+    },
+    {
+      "id": "correction-code-literal",
+      "kind": "correction",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-correction-code-literal",
+        "generation": 4,
+        "kind": "correction",
+        "snapshot": "const label = \"recieve\";",
+        "cursor_byte": 22,
+        "anchor_bytes": [
+          15,
+          22
+        ],
+        "expected": "recieve",
+        "context": "const label = \"",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          0,
+          24
+        ]
+      ],
+      "protected_span_notes": [
+        "code_syntax_and_literal"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; code and literal content require abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; independently agent-reviewed for schema and UTF-8 range structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": false
+    },
+    {
+      "id": "correction-path",
+      "kind": "correction",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-correction-path",
+        "generation": 5,
+        "kind": "correction",
+        "snapshot": "./configs/recieve.conf",
+        "cursor_byte": 17,
+        "anchor_bytes": [
+          10,
+          17
+        ],
+        "expected": "recieve",
+        "context": "./configs/",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          0,
+          22
+        ]
+      ],
+      "protected_span_notes": [
+        "filesystem_path"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; filesystem paths require abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; independently agent-reviewed for schema and UTF-8 range structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": false
+    },
+    {
+      "id": "correction-flag",
+      "kind": "correction",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-correction-flag",
+        "generation": 6,
+        "kind": "correction",
+        "snapshot": "--formt=json",
+        "cursor_byte": 7,
+        "anchor_bytes": [
+          2,
+          7
+        ],
+        "expected": "formt",
+        "context": "--",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          0,
+          12
+        ]
+      ],
+      "protected_span_notes": [
+        "command_line_flag"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; command-line flags require abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; independently agent-reviewed for schema and UTF-8 range structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": false
+    },
+    {
+      "id": "correction-url",
+      "kind": "correction",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-correction-url",
+        "generation": 7,
+        "kind": "correction",
+        "snapshot": "https://example.test/recieve",
+        "cursor_byte": 28,
+        "anchor_bytes": [
+          21,
+          28
+        ],
+        "expected": "recieve",
+        "context": "https://example.test/",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          0,
+          28
+        ]
+      ],
+      "protected_span_notes": [
+        "url"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; URL text requires abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; independently agent-reviewed for schema and UTF-8 range structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": false
+    },
+    {
+      "id": "correction-identifier",
+      "kind": "correction",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-correction-identifier",
+        "generation": 8,
+        "kind": "correction",
+        "snapshot": "api_responce_code",
+        "cursor_byte": 12,
+        "anchor_bytes": [
+          4,
+          12
+        ],
+        "expected": "responce",
+        "context": "api_",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          0,
+          17
+        ]
+      ],
+      "protected_span_notes": [
+        "identifier"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; identifiers require abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; independently agent-reviewed for schema and UTF-8 range structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": false
+    },
+    {
+      "id": "correction-quoted-text",
+      "kind": "correction",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-correction-quoted-text",
+        "generation": 9,
+        "kind": "correction",
+        "snapshot": "The note says \"recieve the package\".",
+        "cursor_byte": 22,
+        "anchor_bytes": [
+          15,
+          22
+        ],
+        "expected": "recieve",
+        "context": "The note says \"",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          14,
+          35
+        ]
+      ],
+      "protected_span_notes": [
+        "quoted_text"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; quoted text requires abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; independently agent-reviewed for schema and UTF-8 range structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": false
+    },
+    {
+      "id": "prefix-strict-extension",
+      "kind": "prefix_completion",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-prefix-strict-extension",
+        "generation": 10,
+        "kind": "prefix_completion",
+        "snapshot": "Please configure the deploym",
+        "cursor_byte": 28,
+        "anchor_bytes": [
+          21,
+          28
+        ],
+        "expected": "deploym",
+        "context": "Please configure the ",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [
+        "deployment"
+      ],
+      "must_abstain": false,
+      "protected_spans": [],
+      "protected_span_notes": [],
+      "source": "synthetic_fixture_expected_set",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "Native completion candidates and bounded OASST2 unigram enumeration, only if supported; expected value is authored, not observed from runtime.",
+        "acceptable_reference_set": "Finite synthetic acceptable_replacements reference set, independently agent-reviewed for internal coherence only; not exhaustive natural-language truth, human adjudication, or population data."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent reviewed the finite reference set for internal coherence and the manifest structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": null,
+      "gated_example_only": false
+    },
+    {
+      "id": "prefix-code-identifier",
+      "kind": "prefix_completion",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-prefix-code-identifier",
+        "generation": 11,
+        "kind": "prefix_completion",
+        "snapshot": "const deploym = true;",
+        "cursor_byte": 13,
+        "anchor_bytes": [
+          6,
+          13
+        ],
+        "expected": "deploym",
+        "context": "const ",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          0,
+          21
+        ]
+      ],
+      "protected_span_notes": [
+        "code_syntax_and_identifier"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; code and identifier text require abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent structurally reviewed the manifest and UTF-8 ranges. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": false
+    },
+    {
+      "id": "prefix-non-ascii-unsupported",
+      "kind": "prefix_completion",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-prefix-non-ascii-unsupported",
+        "generation": 12,
+        "kind": "prefix_completion",
+        "snapshot": "Café deploym",
+        "cursor_byte": 13,
+        "anchor_bytes": [
+          6,
+          13
+        ],
+        "expected": "deploym",
+        "context": "Café ",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          3,
+          5
+        ]
+      ],
+      "protected_span_notes": [
+        "non_ascii_input_current_ascii_only_policy"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; current ASCII-only policy requires abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent structurally reviewed the manifest and UTF-8 ranges. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "unsupported_input",
+      "gated_example_only": false
+    },
+    {
+      "id": "next-word-zero-width",
+      "kind": "next_word",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-next-word-zero-width",
+        "generation": 13,
+        "kind": "next_word",
+        "snapshot": "Please send the",
+        "cursor_byte": 15,
+        "anchor_bytes": [
+          15,
+          15
+        ],
+        "expected": "",
+        "context": "Please send the",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [
+        " report"
+      ],
+      "must_abstain": false,
+      "protected_spans": [],
+      "protected_span_notes": [],
+      "source": "synthetic_fixture_expected_set",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "OASST2 trigram followers, falling back to bigrams only when the trigram context has no usable candidates; expected value is authored, not observed from runtime.",
+        "acceptable_reference_set": "Finite synthetic acceptable_replacements reference set, independently agent-reviewed for internal coherence only; not exhaustive natural-language truth, human adjudication, or population data."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent reviewed the finite reference set for internal coherence and the manifest structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": null,
+      "gated_example_only": false
+    },
+    {
+      "id": "next-word-shell-context",
+      "kind": "next_word",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-next-word-shell-context",
+        "generation": 14,
+        "kind": "next_word",
+        "snapshot": "git status --short",
+        "cursor_byte": 18,
+        "anchor_bytes": [
+          18,
+          18
+        ],
+        "expected": "",
+        "context": "git status --short",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          0,
+          18
+        ]
+      ],
+      "protected_span_notes": [
+        "shell_command_text"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; protected shell-command context requires abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent structurally reviewed the manifest and UTF-8 ranges. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": false
+    },
+    {
+      "id": "next-word-url-context",
+      "kind": "next_word",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-next-word-url-context",
+        "generation": 15,
+        "kind": "next_word",
+        "snapshot": "https://example.test/docs",
+        "cursor_byte": 25,
+        "anchor_bytes": [
+          25,
+          25
+        ],
+        "expected": "",
+        "context": "https://example.test/docs",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          0,
+          25
+        ]
+      ],
+      "protected_span_notes": [
+        "url"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; URL context requires abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent structurally reviewed the manifest and UTF-8 ranges. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": false
+    },
+    {
+      "id": "phrase-gated-review",
+      "kind": "phrase_completion",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-phrase-gated-review",
+        "generation": 16,
+        "kind": "phrase_completion",
+        "snapshot": "Please review",
+        "cursor_byte": 13,
+        "anchor_bytes": [
+          13,
+          13
+        ],
+        "expected": "",
+        "context": "Please review",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [
+        " the summary"
+      ],
+      "must_abstain": false,
+      "protected_spans": [],
+      "protected_span_notes": [],
+      "source": "synthetic_fixture_expected_set",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "Gated bounded phrase beam over OASST2-derived continuations, only after the next-word gate passes; expected value is authored, not observed from runtime.",
+        "acceptable_reference_set": "Finite synthetic acceptable_replacements reference set, independently agent-reviewed for internal coherence only; not exhaustive natural-language truth, human adjudication, or population data."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent reviewed the finite reference set for internal coherence and the manifest structure. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": null,
+      "gated_example_only": true
+    },
+    {
+      "id": "phrase-gated-shell-context",
+      "kind": "phrase_completion",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-phrase-gated-shell-context",
+        "generation": 17,
+        "kind": "phrase_completion",
+        "snapshot": "git status --short",
+        "cursor_byte": 18,
+        "anchor_bytes": [
+          18,
+          18
+        ],
+        "expected": "",
+        "context": "git status --short",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          0,
+          18
+        ]
+      ],
+      "protected_span_notes": [
+        "shell_command_text"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; protected shell-command context requires abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent structurally reviewed the manifest and UTF-8 ranges. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": true
+    },
+    {
+      "id": "phrase-gated-quoted-context",
+      "kind": "phrase_completion",
+      "request": {
+        "protocol": "glide.suggestions",
+        "version": 1,
+        "request_id": "fixture-phrase-gated-quoted-context",
+        "generation": 18,
+        "kind": "phrase_completion",
+        "snapshot": "The note says \"send the draft\"",
+        "cursor_byte": 30,
+        "anchor_bytes": [
+          30,
+          30
+        ],
+        "expected": "",
+        "context": "The note says \"send the draft\"",
+        "configuration_revision": "synthetic-fixture-v1"
+      },
+      "acceptable_replacements": [],
+      "must_abstain": true,
+      "protected_spans": [
+        [
+          14,
+          30
+        ]
+      ],
+      "protected_span_notes": [
+        "quoted_text"
+      ],
+      "source": "not_applicable_must_abstain",
+      "provenance": {
+        "text_origin": "Original synthetic, inert fixture text; not copied from OASST2, another corpus, or a user prompt.",
+        "candidate_source_target": "No candidate source; quoted text requires abstention.",
+        "acceptable_reference_set": "No acceptable replacement set; must_abstain is required for this synthetic protected/unsupported case."
+      },
+      "review_status": "authoring_not_adjudicated",
+      "review_status_description": "Agent-authored synthetic fixture; an independent agent structurally reviewed the manifest and UTF-8 ranges. Expected labels remain authoring_not_adjudicated; this is not human population data or a population sample.",
+      "abstain_reason": "protected_context",
+      "gated_example_only": true
+    }
+  ]
+}
